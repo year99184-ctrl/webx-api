@@ -1,0 +1,8 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Credentials and audit logs are server-side only.
+  RewriteRule ^config\.php$ - [R=404,L,NC]
+  RewriteRule ^security\.log(?:\.1)?$ - [R=404,L,NC]
+</IfModule>

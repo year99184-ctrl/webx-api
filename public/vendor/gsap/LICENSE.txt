@@ -1,0 +1,9 @@
+GSAP 3.13.0 — https://gsap.com
+
+Copyright 2025, GreenSock. All rights reserved.
+Distributed under the GreenSock standard "no charge" license:
+https://gsap.com/standard-license
+
+Bundled files:
+  gsap.min.js
+  ScrollTrigger.min.js

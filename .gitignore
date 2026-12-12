@@ -1,0 +1,9 @@
+node_modules/
+data/
+data-test*/
+data-test-restart/
+.env
+.env.deploy
+*.local
+*.log
+scripts/__pycache__/

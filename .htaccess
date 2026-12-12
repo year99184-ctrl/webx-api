@@ -1,0 +1,41 @@
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Static deployment: never serve server-side source or private files.
+  RewriteRule (^|/)(?:server\.js|package(?:-lock)?\.json|README\.md|DEPLOY-CPANEL\.md|upload-ftp\.sh|\.env.*)$ - [R=404,L,NC]
+  RewriteRule ^(?:lib|config|scripts|tests|docs|data|node_modules)(?:/|$) - [R=404,L,NC]
+  # OAuth credentials live only on the server and are never served.
+  RewriteRule ^auth/config\.php$ - [R=404,L,NC]
+  # Security audit logs are never web-readable.
+  RewriteRule (^|/)auth/security\.log(?:\.1)?$ - [R=404,L,NC]
+  RewriteRule \.log(?:\.1)?$ - [R=404,L,NC]
+</IfModule>
+
+# Browser isolation and transport hardening for the static origin. The CSP
+# mirrors the Node backend, with the Render API origin added to connect-src.
+# same-origin-allow-popups is required for the Firebase Google sign-in popup.
+<IfModule mod_headers.c>
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://webx-test-ai-backend.onrender.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://firebaseinstallations.googleapis.com https://firebaseappcheck.googleapis.com https://webxtestai-default-rtdb.asia-southeast1.firebasedatabase.app wss://webxtestai-default-rtdb.asia-southeast1.firebasedatabase.app https://apis.google.com; font-src 'self'; frame-src 'self' https://webxtestai.firebaseapp.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+  Header always set X-Permitted-Cross-Domain-Policies "none"
+  Header always set X-DNS-Prefetch-Control "off"
+  Header always set Origin-Agent-Cluster "?1"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+</IfModule>
+
+# The app shell and its assets change on deploy; never let a browser or proxy
+# keep a month-old copy that is missing new views.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(?:html|js|css)$">
+    Header always set Cache-Control "no-cache, no-store, must-revalidate"
+    Header always set Pragma "no-cache"
+    Header always set Expires "0"
+  </FilesMatch>
+</IfModule>
