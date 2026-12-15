@@ -227,3 +227,48 @@ Use exact hosts (`--host api.example.com`) for a non-AI service. Do not use
 for the real value on HTTPS requests to the allowed host. Secret value changes
 require an owner/admin sign-in session; if the CLI reports `permission_denied`,
 run `instabox login` first.
+
+## 8. Run the WEBX backend on the same box
+
+The free plan allows one machine (`instabox usage --json` reports
+`maxMachines: 1`). The PHANTOM box therefore runs both Ollama and the WEBX
+backend. Ollama stays on `127.0.0.1:11434`; the backend listens on
+`0.0.0.0:3000` and is reached only through its published HTTPS port.
+
+Copy the repo and run the setup script on the box:
+
+```bash
+instabox push phantom-ai ./ /data/home/webx -p
+instabox exec phantom-ai -- \
+  'chmod +x /data/home/webx/agent/cloud-backend-setup.sh && /data/home/webx/agent/cloud-backend-setup.sh'
+```
+
+The script creates `/data/home/webx/.env` once (mode 600) with a random
+`WEBX_DATA_KEY` and `PHANTOM_AGENT_TOKEN`, installs `webx-backend.service` and
+`phantom-bridge.service`, and restarts them. It keeps an existing `.env`; to
+rotate a key, edit the file on the box and restart both services. Never print,
+copy into chat, or commit that file.
+
+Publish the backend:
+
+```bash
+instabox port publish phantom-ai 3000 --name webx-backend --json
+```
+
+The returned URL is stable until it is unpublished and answers only while the
+box runs. Do not publish 11434.
+
+To point the static frontend at the box, set `apiBase` in `public/config.js` to
+the published URL and add the same origin to `connect-src` in `.htaccess`, then
+deploy:
+
+```bash
+python3 scripts/upload-hosting.py
+```
+
+The backend's `WEBX_CORS_ORIGINS` must contain the frontend origin; the setup
+script sets `https://webxtestai.xo.je` by default.
+
+Free-plan limits still apply: a 30-minute idle pause and a 120-minute run cap.
+The published URL stops answering when the box pauses. This is a demo setup,
+not a 24/7 production host.
