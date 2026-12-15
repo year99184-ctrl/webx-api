@@ -18,6 +18,17 @@ BRIDGE_LOG="$LOG_DIR/phantom-bridge.log"
 mkdir -p "$CONFIG_DIR" "$LOG_DIR"
 chmod 700 "$CONFIG_DIR" "$LOG_DIR"
 
+LOCK_FILE="$LOG_DIR/stack.lock"
+if [ -f "$LOCK_FILE" ]; then
+  OTHER_PID="$(cat "$LOCK_FILE" 2>/dev/null || true)"
+  if [ -n "$OTHER_PID" ] && kill -0 "$OTHER_PID" 2>/dev/null; then
+    echo "The local WEBX stack is already running (pid $OTHER_PID)." >&2
+    echo "Stop it with: kill $OTHER_PID" >&2
+    exit 1
+  fi
+fi
+echo $$ > "$LOCK_FILE"
+
 random_hex() {
   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 }
@@ -138,6 +149,7 @@ cleanup() {
     [ -n "$CURRENT_BACKEND" ] && kill "$CURRENT_BACKEND" 2>/dev/null || true
     rm -f "$LOG_DIR/backend.pid"
   fi
+  rm -f "$LOCK_FILE"
   wait 2>/dev/null || true
   echo "Stopped local WEBX stack."
 }
