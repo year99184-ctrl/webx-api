@@ -43,6 +43,7 @@
     started: 0,
     lastUrl: '',
     token: sessionStorage.getItem('webx.token') || '',
+    localOperator: false,
     currentView: null,
     monitors: [],
     selectedMonitor: null,
@@ -117,7 +118,7 @@
   };
   const PUBLIC_VIEWS = new Set(['login']);
   const isProtected = name => Object.prototype.hasOwnProperty.call(VIEWS, name) && !PUBLIC_VIEWS.has(name);
-  const signedIn = () => Boolean(state.firebaseUser || state.googleUser);
+  const signedIn = () => Boolean(state.firebaseUser || state.googleUser || state.localOperator);
 
   function toast(message, kind = 'info') {
     const el = $('#toast');
@@ -517,12 +518,14 @@
           state.authNotice = { kind: 'error', text: fb.friendlyError(redirectError) };
         }
         fb.onAuthStateChanged(next => {
-          state.firebaseUser = next || null;
-          state.googleUser = normalizeFirebaseUser(next);
+          if (next || !state.localOperator) {
+            state.firebaseUser = next || null;
+            state.googleUser = normalizeFirebaseUser(next);
+          }
           if (next && typeof fb.getSessionInfo === 'function') {
             fb.getSessionInfo().then(info => { state.sessionInfo = info; renderLogin(); }).catch(() => {});
           }
-          if (!next) {
+          if (!next && !state.localOperator) {
             state.sessionInfo = null;
             state.account = null;
             state.aiConfigured = false;
@@ -532,7 +535,7 @@
           }
           renderAccount();
           renderLogin();
-          if (!next) {
+          if (!next && !state.localOperator) {
             state.started = false;
             if (state.currentView && isProtected(state.currentView)) {
               const explicitExit = state.signingOut || state.sessionExpiring
@@ -542,11 +545,12 @@
               }
               navigate('login');
             }
-          } else {
+          } else if (next) {
             afterSignIn();
             startApp();
           }
         });
+        if (!state.firebaseUser) await detectLocalOperator();
         renderAccount();
         renderLogin();
         return;
@@ -570,8 +574,36 @@
     } catch {
       state.googleUser = null;
     }
+    await detectLocalOperator();
     renderAccount();
     renderLogin();
+  }
+
+  // Local operator mode is granted only when the backend itself reports that
+  // its login gate is disabled and the request is authenticated. A hosted
+  // install with WEBX_LOGIN_GATE=1 can never satisfy this check.
+  async function detectLocalOperator() {
+    if (state.firebaseUser) return false;
+    try {
+      const session = await api('/session', { allowUnauthorized: true });
+      if (!session || session.loginGate !== false || session.authenticated !== true) return false;
+      state.localOperator = true;
+      state.session = session;
+      if (!state.googleUser) {
+        state.googleUser = {
+          uid: 'local-operator',
+          name: 'Local operator',
+          email: '',
+          picture: '',
+          emailVerified: true,
+          provider: 'local'
+        };
+      }
+      state.authNotice = { kind: 'ok', text: 'Local operator mode: this backend has no login gate.' };
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function handleGoogleSignIn(event) {

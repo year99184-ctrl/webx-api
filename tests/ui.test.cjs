@@ -32,7 +32,7 @@ function json(payload, status = 200) {
   });
 }
 
-function makeWindow(hash) {
+function makeWindow(hash, fixture = {}) {
   const window = new Window({ url: 'http://127.0.0.1/' + hash });
   window.document.write(html);
   window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
@@ -42,7 +42,7 @@ function makeWindow(hash) {
   window.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.endsWith('/api/session')) {
-      return json({ loginGate: true, authenticated: true, authRequired: true, firebaseAvailable: true, version: '1.1.0' });
+      return json(fixture.session || { loginGate: true, authenticated: true, authRequired: true, firebaseAvailable: true, version: '1.1.0' });
     }
     if (target.endsWith('/api/health')) {
       return json({ version: '1.1.0', integrity: { ok: true }, scanner: { allowPrivateTargets: false, browserMode: 'off', jobs: {} }, storage: { total: 0 } });
@@ -246,6 +246,27 @@ test('PHANTOM AI panel reports status, streams an answer and clears on sign-out'
     await waitFor(() => /signed out/i.test(d.querySelector('#login-status').textContent), 'signed out');
     assert.equal(d.body.dataset.view, 'login');
     assert.doesNotMatch(d.querySelector('#phantom-messages').textContent, /Hello from PHANTOM/, 'conversation is cleared');
+  } finally {
+    window.close();
+  }
+});
+
+test('a gate-disabled authenticated backend unlocks local operator mode', { timeout: 20000 }, async () => {
+  const { window } = makeWindow('', {
+    session: {
+      loginGate: false,
+      authenticated: true,
+      authRequired: false,
+      firebaseAvailable: false,
+      version: '1.1.0'
+    }
+  });
+  const d = window.document;
+  try {
+    await waitFor(() => d.body.dataset.view === 'dashboard', 'local operator workspace');
+    assert.match(d.querySelector('#status-pill').textContent, /Scanner ready/);
+    assert.equal(d.querySelector('#account-label').textContent, 'Local');
+    assert.equal(d.querySelector('#login-signed-out').hidden, true);
   } finally {
     window.close();
   }

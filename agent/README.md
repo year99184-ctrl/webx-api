@@ -113,3 +113,33 @@ cloud key.
 - The bridge never logs the token.
 - Scan context is resolved on the backend from the stored scan record owned by
   the signed-in account. The browser cannot inject fake scan data.
+
+## 6. Fully local mode (no public backend)
+
+`start-local.sh` runs the backend, Ollama and the bridge on the phone and binds
+the backend to `127.0.0.1`. Nothing is reachable from the LAN or the internet.
+
+```bash
+./agent/start-local.sh
+```
+
+On first run it creates two private files and prints only their paths:
+
+- `~/.config/webx/local.env` — loopback host, port, encrypted data directory
+  and a generated `WEBX_DATA_KEY`
+- `~/.config/webx/phantom.env` — generated bridge token and Ollama settings
+
+Open `http://127.0.0.1:3400/` in the phone browser. The SPA is served by the
+same backend, so `public/config.js` keeps `apiBase: ''` (same origin). The UI
+unlocks automatically only when `/api/session` reports `loginGate: false` and
+`authenticated: true`; a hosted backend with `WEBX_LOGIN_GATE=1` cannot use
+that path.
+
+Stop the stack with Ctrl+C. If you detach it, stop it with:
+
+```bash
+kill "$(pgrep -f 'start-local.sh' | head -1)"
+```
+
+Because loopback is shared by apps on the device, treat this as a local test
+setup. For a public site, use the hosted WSS tunnel in sections 1-5 instead.

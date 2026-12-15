@@ -52,7 +52,8 @@ test('buildMessages labels verified scan data and requires a source line', () =>
     coverage: 88,
     issues: [{ name: 'Missing CSP', sev: 'high', cat: 'security', why: 'w', fix: 'f', detail: 'd' }],
     passed: [],
-    warnings: []
+    warnings: [],
+    metrics: { links: { found: 2, checked: 2, pagesCrawled: 1 } }
   };
   const messages = phantom.buildMessages({
     messages: [{ role: 'user', content: 'What should I fix first?' }],
@@ -63,6 +64,10 @@ test('buildMessages labels verified scan data and requires a source line', () =>
   assert.match(messages[0].content, /Scan ID: 11111111-1111-4111-8111-111111111111/);
   assert.match(messages[0].content, /Score: 72\/100/);
   assert.match(messages[0].content, /Missing CSP/);
+  assert.match(messages[0].content, /Highest-severity problem: w \[high, security; the failed requirement was: Missing CSP\]/);
+  assert.match(messages[0].content, /1\. FAILED \[high\]\[security\] w/);
+  assert.match(messages[0].content, /Requirement that failed: Missing CSP/);
+  assert.match(messages[0].content, /Links: 2 found, 2 checked, 1 pages crawled/);
   assert.doesNotMatch(messages[0].content, /Source:/);
   assert.equal(messages[1].content, 'What should I fix first?');
 
