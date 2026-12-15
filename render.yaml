@@ -33,3 +33,15 @@ services:
       #   openssl rand -hex 32
       - key: WEBX_DATA_KEY
         sync: false
+      # Private PHANTOM AI bridge. Set the same value in the phone agent's
+      # ~/.config/webx/phantom.env; never put it in public/config.js.
+      - key: PHANTOM_AGENT_TOKEN
+        sync: false
+      - key: PHANTOM_MODEL
+        value: phantom-ai
+      - key: PHANTOM_TIMEOUT_MS
+        value: "240000"
+      - key: PHANTOM_MAX_TOKENS
+        value: "512"
+      - key: PHANTOM_MAX_CONTEXT_CHARS
+        value: "8000"

@@ -24,6 +24,8 @@ const { limiter } = require('./lib/rateLimit');
 const { security, warn } = require('./lib/log');
 const { validateUrl } = require('./lib/urlGuard');
 const domains = require('./lib/domains');
+const phantom = require('./lib/phantom');
+const phantomHub = require('./lib/phantomHub');
 
 settings.load();
 const app = express();
@@ -111,6 +113,14 @@ const providerLimit = limiter({
   windowMs: config.rateWindowMs,
   max: Math.max(2, Math.floor(config.rateMax / 2)),
   scope: 'provider',
+  key: req => req.ownerUid || req.ip
+});
+// PHANTOM is a single CPU-bound phone model. Keep the browser rate small and
+// let phantomHub reject concurrent work instead of queueing unbounded jobs.
+const aiLimit = limiter({
+  windowMs: config.rateWindowMs,
+  max: 4,
+  scope: 'ai-chat',
   key: req => req.ownerUid || req.ip
 });
 const domainLimit = limiter({
@@ -375,6 +385,118 @@ api.use('/account', account);
 // Every route below this line requires a verified Firebase session (login gate)
 // or the preserved local operator token when WEBX_LOGIN_GATE=0.
 api.use(gateGuard, csrfGuard);
+
+// Private PHANTOM AI bridge status and streaming chat. The phone connects out
+// to /api/ai/agent (WebSocket); this route never contacts Ollama directly.
+api.get('/ai/status', (req, res) => res.json({ phantom: phantomHub.status() }));
+
+api.post('/ai/chat', aiLimit, express.json({ limit: '64kb', type: 'application/json' }), async (req, res, next) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const messages = phantom.sanitizeMessages(body.messages);
+
+    let report = null;
+    if (body.scanId !== undefined && body.scanId !== null && body.scanId !== '') {
+      if (!isId(body.scanId)) return res.status(400).json({ error: 'Invalid scan id.' });
+      report = store.get(String(body.scanId), ownerOf(req));
+      if (!report) return res.status(404).json({ error: 'That scan is not available for this account.' });
+    }
+
+    const state = phantomHub.status();
+    if (!state.enabled) {
+      return res.status(503).json({
+        error: 'PHANTOM AI is not configured on this server.',
+        code: 'PHANTOM_DISABLED'
+      });
+    }
+    if (!state.online) {
+      return res.status(503).json({
+        error: 'PHANTOM AI is offline. Start the bridge on your Android device and try again.',
+        code: 'PHANTOM_OFFLINE'
+      });
+    }
+    if (state.busy) {
+      res.set('Retry-After', '10');
+      return res.status(429).json({
+        error: 'PHANTOM AI is already answering another request. Wait for it to finish.',
+        code: 'PHANTOM_BUSY'
+      });
+    }
+
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders();
+
+    let closed = false;
+    const send = (event, data) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    let job;
+    try {
+      job = phantomHub.startChat({
+        messages,
+        report,
+        owner: ownerOf(req),
+        onDelta: content => send('delta', { content })
+      });
+    } catch (error) {
+      send('error', { error: phantom.friendlyError(error), code: error.code || 'PHANTOM_ERROR' });
+      closed = true;
+      return res.end();
+    }
+
+    send('meta', {
+      id: job.id,
+      model: config.phantomModel,
+      scanId: report ? report.id : null,
+      verifiedScan: Boolean(report)
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(': keep-alive\n\n');
+    }, 15000);
+    heartbeat.unref();
+    const stopHeartbeat = () => clearInterval(heartbeat);
+
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        closed = true;
+        stopHeartbeat();
+        phantomHub.cancel(job.id);
+      }
+    });
+
+    try {
+      const result = await job.done;
+      send('done', {
+        content: result.content,
+        stats: result.stats,
+        elapsedMs: result.elapsedMs,
+        scanId: report ? report.id : null,
+        verifiedScan: Boolean(report)
+      });
+    } catch (error) {
+      if (error && error.code !== 'PHANTOM_CANCELLED') {
+        send('error', {
+          error: phantom.friendlyError(error),
+          code: error.code || 'PHANTOM_ERROR'
+        });
+      }
+    } finally {
+      stopHeartbeat();
+      closed = true;
+      if (!res.writableEnded) res.end();
+    }
+  } catch (error) {
+    return next(error);
+  }
+});
 
 function domainPolicy() {
   return {
@@ -875,15 +997,17 @@ const host = config.host;
 const server = app.listen(config.port, host, () => {
   console.log(`WEBX TEST AI ${config.version} running on http://${host}:${config.port}`);
 });
-server.requestTimeout = config.scanTimeoutMs + 10000;
-server.headersTimeout = config.scanTimeoutMs + 15000;
-server.timeout = Math.max(config.scanTimeoutMs + 60000, 120000);
+phantomHub.attach(server);
+server.requestTimeout = Math.max(config.scanTimeoutMs + 10000, config.phantomTimeoutMs + 30000);
+server.headersTimeout = Math.max(config.scanTimeoutMs + 15000, config.phantomTimeoutMs + 30000);
+server.timeout = Math.max(config.scanTimeoutMs + 60000, config.phantomTimeoutMs + 60000, 120000);
 server.keepAliveTimeout = 5000;
 server.maxHeadersCount = 100;
 monitor.start();
 
 function shutdown() {
   monitor.stop();
+  phantomHub.shutdown();
   jobs.shutdown();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();
@@ -891,4 +1015,4 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-module.exports = { app, server, jobs, runScan, monitor, monitorStore };
+module.exports = { app, server, jobs, runScan, monitor, monitorStore, phantomHub };

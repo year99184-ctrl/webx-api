@@ -687,6 +687,101 @@ details.panel > summary:hover { color: var(--text); }
 .provider-status[data-state="missing"] { color: var(--faint); }
 .provider-error { margin: 0 0 12px; }
 .provider-card .row-actions { margin-top: 8px; }
+
+/* PHANTOM AI — private local model panel */
+.phantom-panel {
+  margin-top: 26px;
+  border-color: rgba(99, 230, 255, .28);
+  background:
+    radial-gradient(520px 180px at 8% 0%, rgba(99, 230, 255, .08), transparent 70%),
+    var(--panel);
+}
+.phantom-local {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid rgba(99, 230, 255, .35);
+  border-radius: 999px;
+  color: var(--ion);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+.phantom-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(99, 230, 255, .25);
+  border-radius: var(--field-radius);
+  background: rgba(99, 230, 255, .05);
+  color: var(--muted);
+  font-size: 13px;
+}
+.phantom-messages {
+  display: grid;
+  gap: 10px;
+  max-height: 420px;
+  overflow: auto;
+  margin: 16px 0;
+  padding: 2px;
+}
+.phantom-msg {
+  max-width: 88%;
+  padding: 11px 13px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: rgba(10, 14, 30, .72);
+}
+.phantom-msg[data-role="user"] {
+  justify-self: end;
+  border-color: rgba(123, 92, 255, .35);
+  background: rgba(123, 92, 255, .12);
+}
+.phantom-msg[data-role="assistant"] {
+  justify-self: start;
+  border-color: rgba(99, 230, 255, .18);
+}
+.phantom-msg[data-error="true"] {
+  border-color: rgba(255, 122, 138, .4);
+}
+.phantom-role {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.phantom-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.phantom-form textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+}
+.phantom-form .row-actions { margin-top: 10px; }
+.phantom-empty {
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--field-radius);
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .phantom-msg { max-width: 100%; }
+  .phantom-context { align-items: flex-start; flex-direction: column; }
+}
 .domain-card code { font-family: var(--mono); font-size: 11.5px; color: #c9d3ff; overflow-wrap: anywhere; word-break: break-word; }
 .domain-card .facts dd { text-align: right; }
 

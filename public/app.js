@@ -70,6 +70,16 @@
     domains: [],
     domainPolicy: null,
     providerBusy: null,
+    phantom: {
+      status: null,
+      messages: [],
+      busy: false,
+      scanId: null,
+      scanLabel: '',
+      error: null,
+      controller: null,
+      pollTimer: null
+    },
     activityTimer: null,
     sessionExpiring: false,
     signingOut: false,
@@ -694,6 +704,7 @@
     state.history = [];
     state.current = null;
     state.started = false;
+    resetPhantomForAuthChange();
     state.authNotice = { kind: 'ok', text: 'You have been signed out.' };
     status('idle', 'Scanner idle');
     setRobotState('idle', 'WEBX AI is signed out', 'Sign in to run a scan or open stored reports.');
@@ -723,6 +734,7 @@
     state.domainPolicy = null;
     state.started = false;
     state.pendingView = null;
+    resetPhantomForAuthChange();
     status('idle', 'Session ended');
     setRobotState('error', 'Session ended', 'Sign in again to reach private scans and reports.');
     setAuthRobot('error', message || 'Your session expired. Sign in again.');
@@ -919,7 +931,13 @@
     if (name === 'history') renderHistory();
     if (name === 'settings') loadSettings();
     if (name === 'domains') loadDomains();
-    if (name === 'ai') loadProviders();
+    if (name === 'ai') {
+      loadProviders();
+      loadPhantomStatus();
+      startPhantomPolling();
+    } else {
+      stopPhantomPolling();
+    }
     if (name === 'report') renderReport();
     if (name === 'monitors') renderMonitors();
     if (name === 'compare') renderCompare();
@@ -1086,7 +1104,10 @@
     const summary = report.summary || {};
     target.innerHTML = `
       <div class="section-head"><div><h2>${esc(hostOf(report.url))}</h2><p>Scanned ${esc(timestamp(report.finishedAt))} in ${(report.durationMs / 1000).toFixed(1)}s, ${esc(report.engine || 'WEBX TEST AI')}</p></div>
-      <button type="button" class="ghost" data-nav="report">View report</button></div>
+      <div class="row-actions">
+        <button type="button" class="ghost" data-ask-phantom="${esc(report.id)}">Ask PHANTOM</button>
+        <button type="button" class="ghost" data-nav="report">View report</button>
+      </div></div>
       <div class="score-layout">
         <div class="panel instrument-panel">${instrument(report)}</div>
         <div class="panel"><h3>Score by category</h3><div class="categories">${categoryRows(report)}</div></div>
@@ -1316,6 +1337,7 @@
       <dt>Explanation mode</dt><dd>${esc(report.aiMode || 'rule-based')}</dd><dt>Checks passed</dt><dd>${report.passed.length}</dd><dt>Issues found</dt><dd>${report.issues.length}</dd>
       <dt>Not evaluated</dt><dd>${(report.warnings || []).length}</dd></dl>
       <div class="summary-box tight"><h3>Summary</h3><p>${esc(summary.headline || '')}</p><p class="muted">${esc(summary.coverageNote || '')}</p></div>
+      <div class="row-actions"><button type="button" class="ghost" data-ask-phantom="${esc(report.id)}">Ask PHANTOM about this scan</button></div>
       <p class="muted">The PDF includes category scores, coverage, passed/failed checks, broken links, accessibility, performance, security findings, recommended fixes, limitations and report version.</p></div>`;
   }
 
@@ -1930,6 +1952,332 @@
     renderHistory();
   }
 
+  function phantomUid() {
+    return String(
+      (state.firebaseUser && state.firebaseUser.uid)
+      || (state.googleUser && state.googleUser.uid)
+      || (state.account && state.account.uid)
+      || 'local'
+    );
+  }
+
+  function phantomStorageKey() {
+    return 'webx.phantom.' + phantomUid();
+  }
+
+  function loadPhantomHistory() {
+    state.phantom.scanId = null;
+    state.phantom.scanLabel = '';
+    state.phantom.error = null;
+    try {
+      const raw = localStorage.getItem(phantomStorageKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      state.phantom.messages = (Array.isArray(parsed) ? parsed : [])
+        .filter(item => item && (item.role === 'user' || item.role === 'assistant') && item.content)
+        .slice(-16)
+        .map(item => ({
+          role: item.role,
+          content: String(item.content).slice(0, 6000),
+          verifiedScan: Boolean(item.verifiedScan)
+        }));
+    } catch {
+      state.phantom.messages = [];
+    }
+    renderPhantom();
+  }
+
+  function savePhantomHistory() {
+    try {
+      const saved = state.phantom.messages
+        .filter(item => item && !item.error && item.content && (item.role === 'user' || item.role === 'assistant'))
+        .slice(-16)
+        .map(item => ({
+          role: item.role,
+          content: String(item.content).slice(0, 6000),
+          verifiedScan: Boolean(item.verifiedScan)
+        }));
+      localStorage.setItem(phantomStorageKey(), JSON.stringify(saved));
+    } catch {
+      // Private browsing or a full localStorage must not break chat.
+    }
+  }
+
+  function renderPhantom() {
+    const target = $('#phantom-messages');
+    if (!target) return;
+    const badge = $('#phantom-status');
+    const detail = $('#phantom-status-detail');
+    const status = state.phantom.status;
+    let badgeState = 'missing';
+    let badgeText = 'Checking…';
+    let detailText = 'Checking the private bridge…';
+
+    if (status) {
+      if (!status.enabled) {
+        badgeState = 'missing';
+        badgeText = 'Not configured';
+        detailText = 'Set PHANTOM_AGENT_TOKEN on the backend. The phone bridge stays disabled until then.';
+      } else if (!status.online) {
+        badgeState = 'missing';
+        badgeText = 'Phone offline';
+        detailText = 'Start agent/start-phantom.sh on the phone. The bridge reconnects automatically.';
+      } else if (status.busy) {
+        badgeState = 'configured';
+        badgeText = 'Busy';
+        detailText = 'PHANTOM is answering one request at a time with ' + status.model + '.';
+      } else {
+        badgeState = 'verified';
+        badgeText = 'Online';
+        detailText = status.model
+          + (status.device ? ' on ' + status.device : '')
+          + (status.lastSeen ? ' · last seen ' + timestamp(status.lastSeen) : '');
+      }
+    }
+    if (badge) {
+      badge.dataset.state = badgeState;
+      badge.textContent = badgeText;
+    }
+    if (detail) detail.textContent = detailText;
+
+    const context = $('#phantom-context');
+    const label = $('#phantom-context-label');
+    if (context) context.hidden = !state.phantom.scanId;
+    if (label) label.textContent = state.phantom.scanId
+      ? (state.phantom.scanLabel || 'selected scan') + ' (verified server record)'
+      : '';
+
+    const messages = state.phantom.messages;
+    if (!messages.length) {
+      target.innerHTML = '<div class="phantom-empty">PHANTOM AI is ready. Ask about a scan, a bug, Node.js, HTML/CSS/JavaScript, performance or accessibility. Responses can take a minute on the phone CPU.</div>';
+      return;
+    }
+    target.innerHTML = messages.map(message => {
+      const role = message.role === 'user' ? 'You' : 'PHANTOM AI';
+      const note = message.role === 'assistant'
+        ? (message.streaming ? ' · thinking…' : message.verifiedScan ? ' · verified scan data' : ' · general guidance')
+        : '';
+      const body = message.content || (message.streaming ? '…' : '');
+      return `<div class="phantom-msg" data-role="${esc(message.role)}"${message.error ? ' data-error="true"' : ''}>
+        <span class="phantom-role">${esc(role + note)}</span>
+        <p class="phantom-text">${esc(body)}</p>
+      </div>`;
+    }).join('');
+    target.scrollTop = target.scrollHeight;
+  }
+
+  async function loadPhantomStatus() {
+    try {
+      const data = await api('/ai/status');
+      state.phantom.status = data && data.phantom ? data.phantom : null;
+    } catch (error) {
+      state.phantom.status = { enabled: true, online: false, error: error.message };
+    }
+    renderPhantom();
+  }
+
+  function stopPhantomPolling() {
+    if (state.phantom.pollTimer) {
+      clearInterval(state.phantom.pollTimer);
+      state.phantom.pollTimer = null;
+    }
+  }
+
+  function startPhantomPolling() {
+    stopPhantomPolling();
+    state.phantom.pollTimer = setInterval(() => {
+      if (state.currentView === 'ai') loadPhantomStatus();
+    }, 20000);
+  }
+
+  function dispatchSseBlock(block, onEvent) {
+    let event = 'message';
+    const data = [];
+    for (const line of String(block).split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) return;
+    let payload;
+    try { payload = JSON.parse(data.join('\n')); } catch { return; }
+    onEvent(event, payload);
+  }
+
+  async function phantomStream(payload, onEvent, signal) {
+    const headers = await authHeaders({ 'Content-Type': 'application/json' });
+    let response;
+    try {
+      response = await fetch(apiUrl('/ai/chat'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal
+      });
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      throw new Error('The PHANTOM bridge could not be reached. Check the backend and phone connection.');
+    }
+
+    if (!response.ok) {
+      const type = response.headers.get('content-type') || '';
+      let body = null;
+      try { body = type.includes('json') ? await response.json() : await response.text(); } catch { /* empty response */ }
+      const message = body && body.error ? body.error : 'PHANTOM request failed (HTTP ' + response.status + ').';
+      const failure = new Error(message);
+      failure.status = response.status;
+      if (body && body.code) failure.code = body.code;
+      if (response.status === 401 && signedIn()) {
+        await expireSession('Your session expired. Sign in again to use PHANTOM AI.');
+      } else if (response.status === 403 && body && body.code === 'ACCOUNT_SUSPENDED' && signedIn()) {
+        await expireSession(body.error || 'This account is suspended.');
+      }
+      throw failure;
+    }
+
+    if (!response.body) throw new Error('This browser cannot stream the PHANTOM response.');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        dispatchSseBlock(block, onEvent);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatchSseBlock(buffer, onEvent);
+  }
+
+  async function sendPhantom(text, options = {}) {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    if (state.phantom.busy) {
+      toast('PHANTOM is still answering. Wait for the current response.', 'error');
+      return false;
+    }
+    const scanId = options.scanId !== undefined ? options.scanId : state.phantom.scanId;
+    const history = state.phantom.messages
+      .filter(item => !item.error && item.content && (item.role === 'user' || item.role === 'assistant'))
+      .slice(-12)
+      .map(item => ({ role: item.role, content: item.content }));
+
+    state.phantom.scanId = scanId || null;
+    state.phantom.error = null;
+    state.phantom.busy = true;
+    state.phantom.messages.push({ role: 'user', content, verifiedScan: false });
+    const assistant = { role: 'assistant', content: '', streaming: true, verifiedScan: Boolean(scanId) };
+    state.phantom.messages.push(assistant);
+    renderPhantom();
+    savePhantomHistory();
+
+    const controller = new AbortController();
+    state.phantom.controller = controller;
+    try {
+      await phantomStream({ messages: [...history, { role: 'user', content }], scanId: scanId || null }, (event, data) => {
+        if (event === 'meta') {
+          assistant.id = data.id;
+          assistant.verifiedScan = Boolean(data.verifiedScan);
+          assistant.scanId = data.scanId || null;
+          renderPhantom();
+        } else if (event === 'delta') {
+          assistant.content += String(data.content || '');
+          renderPhantom();
+        } else if (event === 'done') {
+          if (data.content) assistant.content = String(data.content);
+          assistant.verifiedScan = Boolean(data.verifiedScan);
+          assistant.scanId = data.scanId || null;
+          assistant.stats = data.stats || null;
+          assistant.streaming = false;
+          if (!assistant.content) {
+            assistant.content = 'PHANTOM returned an empty response. Try a shorter question.';
+            assistant.error = true;
+          }
+          renderPhantom();
+        } else if (event === 'error') {
+          throw new Error(data.error || 'PHANTOM could not complete this request.');
+        }
+      }, controller.signal);
+      if (!assistant.content) {
+        assistant.content = 'PHANTOM returned an empty response. Try a shorter question.';
+        assistant.error = true;
+      }
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        if (!assistant.content) assistant.content = 'Cancelled.';
+        assistant.error = true;
+      } else {
+        const message = error && error.message ? error.message : 'PHANTOM could not complete this request.';
+        assistant.content = assistant.content
+          ? assistant.content + '\n\n[Error] ' + message
+          : message;
+        assistant.error = true;
+        state.phantom.error = message;
+        toast(message, 'error');
+      }
+    } finally {
+      assistant.streaming = false;
+      state.phantom.busy = false;
+      state.phantom.controller = null;
+      renderPhantom();
+      savePhantomHistory();
+    }
+    return true;
+  }
+
+  async function askPhantomScan(id) {
+    if (!id) return;
+    if (state.phantom.busy) {
+      toast('PHANTOM is still answering. Wait for the current response.', 'error');
+      return;
+    }
+    let report = state.current && state.current.id === id ? state.current : null;
+    if (!report) {
+      try {
+        report = await api('/scan/' + encodeURIComponent(id));
+      } catch (error) {
+        toast(error.message, 'error');
+        return;
+      }
+    }
+    state.phantom.scanId = String(id);
+    state.phantom.scanLabel = hostOf(report.url || '');
+    state.phantom.error = null;
+    navigate('ai');
+    await sendPhantom(
+      'Summarize the verified findings in this scan. Separate confirmed findings from suggestions, cite the relevant check names and score, and list the three highest-priority fixes. Do not invent results.',
+      { scanId: String(id) }
+    );
+  }
+
+  function resetPhantomForAuthChange() {
+    if (state.phantom.controller) state.phantom.controller.abort();
+    stopPhantomPolling();
+    state.phantom.messages = [];
+    state.phantom.scanId = null;
+    state.phantom.scanLabel = '';
+    state.phantom.status = null;
+    state.phantom.busy = false;
+    state.phantom.error = null;
+    state.phantom.controller = null;
+  }
+
+  function clearPhantomConversation() {
+    if (state.phantom.controller) state.phantom.controller.abort();
+    state.phantom.messages = [];
+    state.phantom.scanId = null;
+    state.phantom.scanLabel = '';
+    state.phantom.error = null;
+    state.phantom.busy = false;
+    try { localStorage.removeItem(phantomStorageKey()); } catch { /* private mode */ }
+    renderPhantom();
+  }
+
   function providerState(connection) {
     if (!connection) return { key: 'missing', label: 'Not configured' };
     if (connection.status === 'verified') return { key: 'verified', label: 'Verified' };
@@ -2240,10 +2588,41 @@
     if (resend) resend.addEventListener('click', handleResendVerification);
     document.addEventListener('submit', event => {
       const providerForm = event.target.closest('[data-provider-form]');
-      if (!providerForm) return;
-      event.preventDefault();
-      saveProvider(providerForm);
+      if (providerForm) {
+        event.preventDefault();
+        saveProvider(providerForm);
+        return;
+      }
+      const phantomForm = event.target.closest('#phantom-form');
+      if (phantomForm) {
+        event.preventDefault();
+        const input = $('#phantom-input');
+        const text = input ? input.value : '';
+        if (input) input.value = '';
+        sendPhantom(text);
+      }
     });
+    const phantomInput = $('#phantom-input');
+    if (phantomInput) {
+      phantomInput.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          const text = phantomInput.value;
+          phantomInput.value = '';
+          sendPhantom(text);
+        }
+      });
+    }
+    const phantomClear = $('#phantom-clear');
+    if (phantomClear) phantomClear.addEventListener('click', clearPhantomConversation);
+    const phantomContextClear = $('#phantom-context-clear');
+    if (phantomContextClear) {
+      phantomContextClear.addEventListener('click', () => {
+        state.phantom.scanId = null;
+        state.phantom.scanLabel = '';
+        renderPhantom();
+      });
+    }
     document.addEventListener('click', event => {
       const test = event.target.closest('[data-provider-test]');
       if (test) { event.preventDefault(); testProvider(test.dataset.providerTest); return; }
@@ -2267,6 +2646,8 @@
         navigate(nav.dataset.nav);
         return;
       }
+      const askPhantom = event.target.closest('[data-ask-phantom]');
+      if (askPhantom) { event.preventDefault(); askPhantomScan(askPhantom.dataset.askPhantom); return; }
       const monitorAction = event.target.closest('[data-monitor-action]');
       if (monitorAction) { event.preventDefault(); withAd('monitor action', () => handleMonitorAction(monitorAction)); return; }
       const open = event.target.closest('[data-open]');
@@ -2453,13 +2834,19 @@
     }
     await loadAccount();
     await loadAiAvailability();
+    loadPhantomHistory();
+    await loadPhantomStatus();
     await loadLatest();
     renderAll();
     const active = state.currentView || 'dashboard';
     if (active === 'history') renderHistory();
     if (active === 'monitors') renderMonitors();
     if (active === 'platform') renderPlatform();
-    if (active === 'ai') loadProviders();
+    if (active === 'ai') {
+      loadProviders();
+      loadPhantomStatus();
+      startPhantomPolling();
+    }
   }
 
   async function init() {

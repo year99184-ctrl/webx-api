@@ -20,7 +20,8 @@
     "cheerio": "^1.0.0",
     "express": "^4.19.2",
     "firebase-admin": "^14.5.1",
-    "pdfkit": "^0.15.0"
+    "pdfkit": "^0.15.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4"

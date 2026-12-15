@@ -579,6 +579,30 @@
           <div><h2>AI provider connections</h2><p>Connect an official Gemini, Anthropic or OpenAI API key for report explanations.</p></div>
           <button type="button" class="ghost" data-nav="settings"><svg><use href="#i-settings"/></svg>Settings</button>
         </div>
+        <div class="panel phantom-panel" id="phantom-panel">
+          <div class="provider-head">
+            <div>
+              <h3>PHANTOM AI <span class="phantom-local">local</span></h3>
+              <p class="muted">Private Qwen model running on your Android device through Ollama. No cloud AI key is used for this conversation.</p>
+            </div>
+            <span class="provider-status" id="phantom-status" data-state="missing">Checking…</span>
+          </div>
+          <p class="hint" id="phantom-status-detail">Checking the private bridge…</p>
+          <div class="phantom-context" id="phantom-context" hidden>
+            <span>Verified scan context: <strong id="phantom-context-label"></strong></span>
+            <button type="button" class="table-button" id="phantom-context-clear">Clear</button>
+          </div>
+          <div class="phantom-messages" id="phantom-messages" aria-live="polite"></div>
+          <form class="phantom-form" id="phantom-form">
+            <label class="sr-only" for="phantom-input">Message PHANTOM AI</label>
+            <textarea id="phantom-input" rows="3" maxlength="6000" placeholder="Ask about a scan, a bug, Node.js, HTML/CSS/JavaScript, performance or accessibility…" autocomplete="off"></textarea>
+            <div class="row-actions">
+              <button type="submit" class="primary" id="phantom-send">Send to PHANTOM</button>
+              <button type="button" class="ghost" id="phantom-clear">Clear conversation</button>
+            </div>
+          </form>
+          <p class="hint">PHANTOM runs on your phone at <code>127.0.0.1:11434</code> and connects out to this backend. Ollama is never exposed publicly. Answers label verified scan data separately from general guidance.</p>
+        </div>
         <div class="notice">
           <strong>Keys stay on the server</strong>
           <p>Keys are write-only in this interface, encrypted with AES-256-GCM, scoped to your account and never returned to the browser. OpenAI API keys are separate from ChatGPT subscriptions. A failed provider is never silently replaced.</p>
