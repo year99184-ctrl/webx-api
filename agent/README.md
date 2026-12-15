@@ -145,3 +145,85 @@ kill "$(pgrep -f 'start-local.sh' | head -1)"
 
 Because loopback is shared by apps on the device, treat this as a local test
 setup. For a public site, use the hosted WSS tunnel in sections 1-5 instead.
+
+## 7. Cloud Ollama on InstaBox (free plan)
+
+The cloud box is `phantom-ai` on the free plan: 4 vCPU, 8 GiB RAM, a 20 GiB
+persistent `/data` disk, Debian 13 x86_64 and the `agent-browser` template. The
+model is at `/data/home/models/PHANTOM-AI.gguf` and has the same SHA-256 as the
+phone original:
+
+```
+4525be77b8b8f55ad2c3dc290a8d9f02660255f02b97af20b6eba3e6c87b7d6d
+```
+
+Ollama 0.40.22 runs as a systemd service on the box, bound to
+`127.0.0.1:11434`. No port is published (`instabox port ls` is empty).
+
+`start-cloud.sh` opens the private tunnel, resumes the box if it is paused,
+starts Ollama if needed, and runs the same backend and bridge as local mode:
+
+```bash
+./agent/start-cloud.sh
+```
+
+It runs:
+
+```bash
+instabox port-forward phantom-ai 11435:11434
+```
+
+and points the bridge at `http://127.0.0.1:11435`. The tunnel is authenticated
+by InstaBox SSH and listens on the phone's loopback only. The cloud Ollama is
+never exposed to the internet.
+
+Check without starting the full stack:
+
+```bash
+instabox port-forward phantom-ai 11435:11434 &
+curl -s http://127.0.0.1:11435/api/version
+curl -s http://127.0.0.1:11435/api/tags
+```
+
+Free-plan behavior: the box pauses after 30 minutes idle and each run is
+capped (currently 120 minutes, growing to 480 with use). A runtime pause can
+put the box in a cooldown. This is a development/demo machine, not an always-on
+public backend. `start-cloud.sh` resumes an idle-paused box; if the box is in a
+max-run cooldown, wait for `cooldownUntil` from `instabox get phantom-ai` and
+run it again.
+
+Stop a foreground run with Ctrl+C. If you launched it detached with
+`setsid nohup ./agent/start-cloud.sh ... &`, stop the whole process group:
+
+```bash
+kill -TERM -"$(cat ~/.local/share/webx/cloud-stack.pid)"
+```
+
+On this Android device the `instabox` Go binary has no `/etc/resolv.conf`, so
+the script binds a private resolver file into `proot` for CLI calls. This is a
+local workaround; it does not change the box. If plain `instabox` cannot
+resolve `api.instabox.sh`, use:
+
+```bash
+proot -b ~/.config/instabox/net/resolv.conf:/etc/resolv.conf instabox whoami
+```
+
+### Organization Secrets
+
+No Organization Secrets are configured, and the box has no provider key
+environment variables. To add one, use the hidden prompt (never paste the
+value into chat or a command line):
+
+```bash
+instabox secrets set OPENAI_API_KEY --ai openai
+instabox secrets set GEMINI_API_KEY --ai gemini
+instabox secrets set ANTHROPIC_API_KEY --ai anthropic
+instabox secrets select phantom-ai --secrets OPENAI_API_KEY
+instabox secrets push phantom-ai
+```
+
+Use exact hosts (`--host api.example.com`) for a non-AI service. Do not use
+`--host '*'`. The box only receives a placeholder; the outbound proxy swaps it
+for the real value on HTTPS requests to the allowed host. Secret value changes
+require an owner/admin sign-in session; if the CLI reports `permission_denied`,
+run `instabox login` first.

@@ -4,6 +4,10 @@
 # No port is opened to the LAN or the internet. The SPA is served by the
 # backend at http://127.0.0.1:${PORT}/.
 #
+# By default the phone's Ollama is started. To use a remote Ollama through a
+# private tunnel, set OLLAMA_URL_OVERRIDE and PHANTOM_SKIP_LOCAL_OLLAMA=1;
+# agent/start-cloud.sh does this for the InstaBox box.
+#
 # Usage: ./agent/start-local.sh
 # Stop with Ctrl+C; the backend and bridge are stopped with this script.
 set -u
@@ -77,7 +81,7 @@ set +a
 
 PORT="${PORT:-3400}"
 WEBX_HOST="${WEBX_HOST:-127.0.0.1}"
-OLLAMA_URL="${OLLAMA_URL:-http://127.0.0.1:11434}"
+OLLAMA_URL="${OLLAMA_URL_OVERRIDE:-${OLLAMA_URL:-http://127.0.0.1:11434}}"
 PHANTOM_BACKEND_URL="${PHANTOM_BACKEND_URL:-http://127.0.0.1:$PORT}"
 export PORT WEBX_HOST OLLAMA_URL PHANTOM_BACKEND_URL
 export PHANTOM_AGENT_TOKEN PHANTOM_MODEL PHANTOM_MAX_TOKENS PHANTOM_TIMEOUT_MS
@@ -95,13 +99,17 @@ fi
 
 command -v node >/dev/null 2>&1 || { echo "Node.js is not installed." >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "curl is not installed." >&2; exit 1; }
-command -v ollama >/dev/null 2>&1 || { echo "Ollama is not installed." >&2; exit 1; }
+if [ "${PHANTOM_SKIP_LOCAL_OLLAMA:-0}" != "1" ]; then
+  command -v ollama >/dev/null 2>&1 || { echo "Ollama is not installed." >&2; exit 1; }
+fi
 
 if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock 2>/dev/null || true
 fi
 
-if ! curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
+if [ "${PHANTOM_SKIP_LOCAL_OLLAMA:-0}" = "1" ]; then
+  echo "Using external Ollama at $OLLAMA_URL (local Ollama is not started)."
+elif ! curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
   echo "Starting Ollama on 127.0.0.1:11434 (log: $LOG_DIR/ollama.log)"
   OLLAMA_MODELS="${OLLAMA_MODELS:-$HOME/.ollama/models}" \
     nohup ollama serve >>"$LOG_DIR/ollama.log" 2>&1 &
@@ -112,12 +120,15 @@ if ! curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
 fi
 
 if ! curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
-  echo "Ollama did not start. Check $LOG_DIR/ollama.log" >&2
+  echo "Ollama is not reachable at $OLLAMA_URL." >&2
+  if [ "${PHANTOM_SKIP_LOCAL_OLLAMA:-0}" != "1" ]; then
+    echo "Check $LOG_DIR/ollama.log" >&2
+  fi
   exit 1
 fi
 
 if ! curl -fsS --max-time 10 "$OLLAMA_URL/api/tags" | grep -q '"phantom-ai'; then
-  echo "Model phantom-ai is not imported. Run:" >&2
+  echo "Model phantom-ai is not available at $OLLAMA_URL. Run:" >&2
   echo "  ollama create phantom-ai -f /storage/emulated/0/ai/phantom-ai/Modelfile" >&2
   exit 1
 fi
@@ -187,6 +198,7 @@ fi
 
 echo "Local site: http://127.0.0.1:$PORT/"
 echo "PHANTOM status: http://127.0.0.1:$PORT/api/ai/status"
+echo "Ollama: $OLLAMA_URL"
 echo "Bridge log: $BRIDGE_LOG"
 echo "Press Ctrl+C to stop the backend and bridge."
 
