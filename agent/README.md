@@ -130,8 +130,10 @@ On first run it creates two private files and prints only their paths:
 - `~/.config/webx/phantom.env` — generated bridge token and Ollama settings
 
 Open `http://127.0.0.1:3400/` in the phone browser. The SPA is served by the
-same backend, so `public/config.js` keeps `apiBase: ''` (same origin). The UI
-unlocks automatically only when `/api/session` reports `loginGate: false` and
+same backend, so `public/config.js` keeps `apiBase: ''` (same origin). The
+script restarts the backend after a crash and the bridge reconnects with
+exponential backoff, so a dropped connection recovers without editing files.
+The UI unlocks automatically only when `/api/session` reports `loginGate: false` and
 `authenticated: true`; a hosted backend with `WEBX_LOGIN_GATE=1` cannot use
 that path.
 

@@ -112,8 +112,11 @@ if ! curl -fsS --max-time 10 "$OLLAMA_URL/api/tags" | grep -q '"phantom-ai'; the
 fi
 
 BACKEND_PID=""
+BACKEND_LOOP_PID=""
+STARTED_BACKEND=""
 BRIDGE_PID=""
 BRIDGE_LOOP_PID=""
+rm -f "$LOG_DIR/backend.pid"
 cleanup() {
   trap - EXIT INT TERM
   if [ -n "$BRIDGE_LOOP_PID" ] && kill -0 "$BRIDGE_LOOP_PID" 2>/dev/null; then
@@ -127,8 +130,13 @@ cleanup() {
     [ -n "$CURRENT_BRIDGE" ] && kill "$CURRENT_BRIDGE" 2>/dev/null || true
     rm -f "$LOG_DIR/bridge.pid"
   fi
-  if [ -n "$BACKEND_PID" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
-    kill "$BACKEND_PID" 2>/dev/null || true
+  if [ -n "$BACKEND_LOOP_PID" ] && kill -0 "$BACKEND_LOOP_PID" 2>/dev/null; then
+    kill "$BACKEND_LOOP_PID" 2>/dev/null || true
+  fi
+  if [ -n "$STARTED_BACKEND" ] && [ -f "$LOG_DIR/backend.pid" ]; then
+    CURRENT_BACKEND="$(cat "$LOG_DIR/backend.pid" 2>/dev/null || true)"
+    [ -n "$CURRENT_BACKEND" ] && kill "$CURRENT_BACKEND" 2>/dev/null || true
+    rm -f "$LOG_DIR/backend.pid"
   fi
   wait 2>/dev/null || true
   echo "Stopped local WEBX stack."
@@ -139,12 +147,23 @@ if curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; t
   echo "A backend is already answering on http://127.0.0.1:$PORT; reusing it."
 else
   echo "Starting WEBX backend on http://127.0.0.1:$PORT (log: $BACKEND_LOG)"
-  ( cd "$ROOT" && exec node server.js ) >>"$BACKEND_LOG" 2>&1 &
-  BACKEND_PID=$!
+  STARTED_BACKEND=1
+  (
+    while true; do
+      echo "[$(date -Is)] backend start" >>"$BACKEND_LOG"
+      ( cd "$ROOT" && exec node server.js ) >>"$BACKEND_LOG" 2>&1 &
+      BACKEND_PID=$!
+      echo "$BACKEND_PID" > "$LOG_DIR/backend.pid"
+      wait "$BACKEND_PID"
+      code=$?
+      echo "[$(date -Is)] backend exited ($code); restarting in 3s" >>"$BACKEND_LOG"
+      sleep 3
+    done
+  ) &
+  BACKEND_LOOP_PID=$!
   READY=""
   for _ in $(seq 1 40); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then READY=1; break; fi
-    if ! kill -0 "$BACKEND_PID" 2>/dev/null; then break; fi
     sleep 0.5
   done
   if [ -z "$READY" ]; then
