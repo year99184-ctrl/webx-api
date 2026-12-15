@@ -38,7 +38,8 @@ function makeWindow(hash) {
   window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
   window.scrollTo = () => {};
   window.confirm = () => true;
-  window.fetch = async url => {
+  const chatRequests = [];
+  window.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.endsWith('/api/session')) {
       return json({ loginGate: true, authenticated: true, authRequired: true, firebaseAvailable: true, version: '1.1.0' });
@@ -60,6 +61,29 @@ function makeWindow(hash) {
     }
     if (target.endsWith('/api/providers')) return json({ providers: [] });
     if (target.includes('/api/history')) return json({ scans: [], stats: {}, quota: {} });
+    if (target.endsWith('/api/ai/status')) {
+      return json({
+        phantom: {
+          enabled: true, online: true, protocol: 1, model: 'phantom-ai', device: 'test-phone',
+          connectedAt: Date.now(), lastSeen: Date.now(), busy: false,
+          limits: { maxMessages: 24, maxMessageChars: 6000, maxTokens: 512, timeoutMs: 120000 }
+        }
+      });
+    }
+    if (target.endsWith('/api/ai/chat')) {
+      chatRequests.push(JSON.parse(String(options.body || '{}')));
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: meta\ndata: {"id":"req-1","model":"phantom-ai","scanId":null,"verifiedScan":false}\n\n'));
+          controller.enqueue(encoder.encode('event: delta\ndata: {"content":"Hello"}\n\n'));
+          controller.enqueue(encoder.encode('event: delta\ndata: {"content":" from PHANTOM."}\n\n'));
+          controller.enqueue(encoder.encode('event: done\ndata: {"content":"Hello from PHANTOM.\\n\\nSource: general guidance (no scan data)","stats":null,"verifiedScan":false,"scanId":null}\n\n'));
+          controller.close();
+        }
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
     return json({ error: 'not found' }, 404);
   };
 
@@ -124,7 +148,7 @@ function makeWindow(hash) {
 
   window.WebxFirebase = firebase;
   window.eval(appJs);
-  return { window, firebase };
+  return { window, firebase, chatRequests };
 }
 
 test('secure SPA gates protected views and handles real auth outcomes', { timeout: 20000 }, async () => {
@@ -190,5 +214,39 @@ test('secure SPA gates protected views and handles real auth outcomes', { timeou
     assert.equal(b.document.body.dataset.view, 'login');
   } finally {
     b.close();
+  }
+});
+
+test('PHANTOM AI panel reports status, streams an answer and clears on sign-out', { timeout: 20000 }, async () => {
+  const { window, chatRequests } = makeWindow('');
+  const d = window.document;
+  try {
+    await waitFor(() => d.body.dataset.view === 'login', 'initial login');
+    d.querySelector('#auth-email').value = 'tester@example.com';
+    d.querySelector('#auth-password').value = 'correct123';
+    d.querySelector('#email-auth-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => d.body.dataset.view === 'dashboard', 'signed in');
+
+    d.querySelector('[data-nav="ai"]').dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
+    await waitFor(() => d.body.dataset.view === 'ai', 'AI providers view');
+    await waitFor(() => d.querySelector('#phantom-status').textContent === 'Online', 'PHANTOM online badge');
+    assert.match(d.querySelector('#phantom-status-detail').textContent, /phantom-ai/);
+
+    d.querySelector('#phantom-input').value = 'Explain the first fix.';
+    d.querySelector('#phantom-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => {
+      const replies = d.querySelectorAll('.phantom-msg[data-role="assistant"]');
+      return replies.length === 1 && /Hello from PHANTOM/.test(replies[0].textContent);
+    }, 'streamed PHANTOM answer');
+    assert.equal(chatRequests.length, 1, 'one chat request was sent');
+    assert.equal(chatRequests[0].messages[chatRequests[0].messages.length - 1].content, 'Explain the first fix.');
+    assert.match(d.querySelector('#phantom-messages').textContent, /Source: general guidance/);
+
+    d.querySelector('#signout-link').dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
+    await waitFor(() => /signed out/i.test(d.querySelector('#login-status').textContent), 'signed out');
+    assert.equal(d.body.dataset.view, 'login');
+    assert.doesNotMatch(d.querySelector('#phantom-messages').textContent, /Hello from PHANTOM/, 'conversation is cleared');
+  } finally {
+    window.close();
   }
 });

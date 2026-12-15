@@ -528,6 +528,7 @@
             state.aiConfigured = false;
             state.domains = [];
             state.domainPolicy = null;
+            resetPhantomForAuthChange();
           }
           renderAccount();
           renderLogin();
@@ -2265,6 +2266,7 @@
     state.phantom.busy = false;
     state.phantom.error = null;
     state.phantom.controller = null;
+    renderPhantom();
   }
 
   function clearPhantomConversation() {
