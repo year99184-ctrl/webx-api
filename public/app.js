@@ -54,9 +54,7 @@
     compareJobPath: null,
     compareAttempts: 0,
     compareTimer: null,
-    adGatePending: null,
-    adGateReturnFocus: null,
-    adGateBypass: false,
+    scanStages: [],
     googleUser: null,
     firebaseUser: null,
     firebaseAvailable: false,
@@ -122,6 +120,7 @@
 
   function toast(message, kind = 'info') {
     const el = $('#toast');
+    if (!el) return;
     el.textContent = message;
     el.dataset.kind = kind;
     el.hidden = false;
@@ -131,8 +130,10 @@
 
   function status(kind, text) {
     const pill = $('#status-pill');
+    if (!pill) return;
     pill.dataset.state = kind;
-    pill.querySelector('span').textContent = text;
+    const label = pill.querySelector('.status-text') || pill.querySelector('span');
+    if (label) label.textContent = text;
   }
 
   function bootStatus(text) {
@@ -189,29 +190,35 @@
     if (dock) dock.hidden = true;
   }
 
-  const AD_SEEN_KEY = 'webx.adSeen';
-
-  function adAlreadySeen() {
-    if (state.adGateBypass) return true;
-    try { return sessionStorage.getItem(AD_SEEN_KEY) === '1'; }
-    catch { state.adGateBypass = true; return true; }
-  }
-
-  function markAdSeen() {
-    try { sessionStorage.setItem(AD_SEEN_KEY, '1'); }
-    catch { state.adGateBypass = true; }
-  }
-
-  function runAdAction(action) {
+  function runAction(action) {
     try { Promise.resolve(action()).catch(error => toast(error.message || 'The action could not be completed.', 'error')); }
     catch (error) { toast(error.message || 'The action could not be started.', 'error'); }
   }
 
-  function showApiNotice(message) {
+  function showApiNotice(message, title) {
     const notice = $('#api-notice');
     const detail = $('#api-notice-text');
+    const heading = $('#api-notice-title');
+    if (heading && title) heading.textContent = title;
     if (notice) notice.hidden = false;
     if (detail && message) detail.textContent = message;
+  }
+
+  function hideApiNotice() {
+    const notice = $('#api-notice');
+    if (notice) notice.hidden = true;
+  }
+
+  function apiBaseLabel() {
+    return API_BASE || location.origin;
+  }
+
+  function apiFailureDetail(error) {
+    const detail = error && error.message ? error.message : 'The scanner API could not be reached.';
+    const hint = error && error.code === 'API_TIMEOUT'
+      ? 'The backend took too long to answer. Check the server and retry.'
+      : 'Static-only hosting serves the interface; scanning, monitoring and PDF export need the Node.js backend. Check the server connection and retry.';
+    return detail + ' ' + hint;
   }
 
   function readAuthNotice() {
@@ -340,7 +347,7 @@
       if (forgot) forgot.hidden = false;
       if (heading) heading.textContent = 'Welcome back';
       if (subheading) subheading.textContent = 'Sign in to open your private testing workspace.';
-      setAuthRobot('idle', 'WEBX AI is ready to verify you.');
+      setAuthRobot('idle', 'PHANTOM is ready to verify you.');
     }
   }
 
@@ -458,7 +465,8 @@
       if (continueButton) {
         const target = state.pendingView && VIEWS[state.pendingView] ? state.pendingView : 'dashboard';
         continueButton.dataset.nav = target;
-        continueButton.textContent = 'Continue to ' + VIEWS[target][1].toLowerCase();
+        const continueLabel = continueButton.querySelector('span') || continueButton;
+        continueLabel.textContent = 'Continue to ' + VIEWS[target][1].toLowerCase();
       }
     } else {
       if (heading) heading.textContent = state.authMode === 'signup' ? 'Create your account' : state.authMode === 'reset' ? 'Reset your password' : 'Welcome back';
@@ -470,7 +478,7 @@
       if (!state.authBusy) {
         const notice = state.authNotice;
         if (notice && notice.kind === 'error') setAuthRobot('error', 'Sign-in needs attention. Check the message above.');
-        else setAuthRobot('idle', state.authMode === 'signup' ? 'Create your secure WEBX identity.' : 'WEBX AI is ready to verify you.');
+        else setAuthRobot('idle', state.authMode === 'signup' ? 'Create your secure WEBX identity.' : 'PHANTOM is ready to verify you.');
       }
     }
     const status = $('#login-status');
@@ -740,7 +748,7 @@
     resetPhantomForAuthChange();
     state.authNotice = { kind: 'ok', text: 'You have been signed out.' };
     status('idle', 'Scanner idle');
-    setRobotState('idle', 'WEBX AI is signed out', 'Sign in to run a scan or open stored reports.');
+    setRobotState('idle', 'PHANTOM is signed out', 'Sign in to run a scan or open stored reports.');
     setAuthRobot('ok', 'Signed out securely. Session cleared.');
     hideActivity();
     const password = $('#auth-password');
@@ -798,47 +806,6 @@
     }
   }
 
-  function closeAdGate(runPending) {
-    const gate = $('#ad-gate');
-    if (!gate || gate.hidden) return;
-    const pending = state.adGatePending;
-    const focusTarget = state.adGateReturnFocus;
-    state.adGatePending = null;
-    state.adGateReturnFocus = null;
-    gate.hidden = true;
-    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
-    if (runPending && typeof pending === 'function') runAdAction(pending);
-  }
-
-  function withAd(label, action) {
-    if (typeof action !== 'function') return;
-    if (adAlreadySeen()) { runAdAction(action); return; }
-    const gate = $('#ad-gate');
-    if (!gate) { markAdSeen(); runAdAction(action); return; }
-    state.adGatePending = action;
-    state.adGateReturnFocus = document.activeElement;
-    const actionLabel = $('#ad-gate-action');
-    if (actionLabel) actionLabel.textContent = label || 'your action';
-    gate.hidden = false;
-    const continueButton = $('#ad-gate-continue');
-    if (continueButton) continueButton.focus();
-  }
-
-  function wireAdGate() {
-    $('#ad-gate-continue').addEventListener('click', () => {
-      markAdSeen();
-      closeAdGate(true);
-    });
-    $('#ad-gate-cancel').addEventListener('click', () => {
-      closeAdGate(false);
-      toast('Action cancelled. Nothing was changed.');
-    });
-    document.addEventListener('keydown', event => {
-      const gate = $('#ad-gate');
-      if (event.key === 'Escape' && gate && !gate.hidden) closeAdGate(false);
-    });
-  }
-
   async function authHeaders(extra = {}) {
     const headers = { ...extra };
     if (state.token) headers.Authorization = 'Bearer ' + state.token;
@@ -854,16 +821,33 @@
   }
 
   async function api(path, options = {}) {
-    const headers = await authHeaders(options.headers || {});
-    if (options.body) headers['Content-Type'] = 'application/json';
+    const { timeoutMs = 25000, allowUnauthorized = false, ...fetchOptions } = options;
+    const headers = await authHeaders(fetchOptions.headers || {});
+    if (fetchOptions.body) headers['Content-Type'] = 'application/json';
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, Math.max(1000, Number(timeoutMs) || 25000));
     let response;
     try {
-      response = await fetch(apiUrl(path), { ...options, headers });
-    } catch {
-      throw new Error('The scanner API is unavailable. Check the server connection and try again.');
+      response = await fetch(apiUrl(path), { ...fetchOptions, headers, signal: controller.signal });
+    } catch (cause) {
+      const seconds = Math.round(Math.max(1000, Number(timeoutMs) || 25000) / 1000);
+      const error = new Error(timedOut
+        ? 'The scanner API did not respond within ' + seconds + 's at ' + apiBaseLabel() + '. Check the server connection and try again.'
+        : 'The scanner API is unavailable at ' + apiBaseLabel() + '. The backend may be offline or blocked by the network or CORS policy. Check the server connection and try again.');
+      error.code = timedOut ? 'API_TIMEOUT' : 'API_UNREACHABLE';
+      if (cause && cause.name === 'AbortError') error.code = 'API_TIMEOUT';
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
     }
     const type = response.headers.get('content-type') || '';
-    const payload = type.includes('json') ? await response.json() : await response.text();
+    let payload = null;
+    try {
+      payload = type.includes('json') ? await response.json() : await response.text();
+    } catch {
+      payload = null;
+    }
     if (!response.ok) {
       if (response.status === 403 && payload && payload.code === 'ACCOUNT_SUSPENDED' && signedIn()) {
         const suspended = new Error(payload.error || 'This account is suspended.');
@@ -871,7 +855,7 @@
         await expireSession(suspended.message);
         throw suspended;
       }
-      if (response.status === 401 && signedIn() && !options.allowUnauthorized) {
+      if (response.status === 401 && signedIn() && !allowUnauthorized) {
         const expired = new Error('Your session expired. Sign in again to continue.');
         expired.status = 401;
         await expireSession(expired.message);
@@ -880,13 +864,16 @@
       const message = payload && payload.error ? payload.error
         : response.status === 404
           ? 'The scanner API is not available on this hosting. Static hosting can serve the interface only; connect the Node.js backend (set WEBX_CONFIG.apiBase in config.js) to enable scanning, monitoring and PDF reports.'
-          : 'Request failed (HTTP ' + response.status + ').';
+          : response.status >= 500
+            ? 'The scanner API returned HTTP ' + response.status + ' at ' + apiBaseLabel() + '. The server may be restarting; try again in a moment.'
+            : 'Request failed (HTTP ' + response.status + ').';
       const error = new Error(message);
       error.status = response.status;
       if (payload && payload.code) error.code = payload.code;
       if (payload && payload.domain) error.domain = payload.domain;
       throw error;
     }
+    hideApiNotice();
     return payload;
   }
 
@@ -929,8 +916,21 @@
     startApp();
   }
 
+  function setNavOpen(open) {
+    const next = Boolean(open);
+    document.body.classList.toggle('nav-open', next);
+    const toggle = $('#nav-toggle');
+    const scrim = $('#nav-scrim');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(next));
+      toggle.setAttribute('aria-label', next ? 'Close navigation' : 'Open navigation');
+    }
+    if (scrim) scrim.hidden = !next;
+  }
+
   function navigate(name, options = {}) {
     if (!VIEWS[name]) name = 'dashboard';
+    setNavOpen(false);
     if (isProtected(name) && !signedIn()) {
       state.pendingView = name;
       if (name !== 'login') {
@@ -990,9 +990,57 @@
 
   function applyBars(root) {
     $$('[data-w]', root).forEach(element => {
-      element.style.setProperty('--w', Math.max(0, Math.min(100, Number(element.dataset.w) || 0)) + '%');
+      const width = Math.max(0, Math.min(100, Number(element.dataset.w) || 0)) + '%';
       if (element.dataset.c) element.style.setProperty('--c', element.dataset.c);
+      if (reducedMotion() || typeof requestAnimationFrame !== 'function') {
+        element.style.setProperty('--w', width);
+        return;
+      }
+      element.style.setProperty('--w', '0%');
+      requestAnimationFrame(() => requestAnimationFrame(() => element.style.setProperty('--w', width)));
     });
+    animateScores(root);
+  }
+
+  function animateScores(root) {
+    $$('.instrument .value[data-offset]', root).forEach(circle => {
+      const target = Number(circle.dataset.offset);
+      const total = Number(circle.dataset.circumference) || 0;
+      if (!Number.isFinite(target)) return;
+      if (reducedMotion() || typeof requestAnimationFrame !== 'function') {
+        circle.setAttribute('stroke-dashoffset', target.toFixed(2));
+        return;
+      }
+      circle.setAttribute('stroke-dashoffset', total.toFixed(2));
+      requestAnimationFrame(() => requestAnimationFrame(() => circle.setAttribute('stroke-dashoffset', target.toFixed(2))));
+    });
+    $$('[data-count]', root).forEach(element => {
+      const target = Number(element.dataset.count);
+      if (!Number.isFinite(target)) return;
+      if (reducedMotion() || typeof requestAnimationFrame !== 'function') {
+        element.textContent = String(target);
+        return;
+      }
+      const suffix = element.dataset.countSuffix || '';
+      const start = performance.now();
+      const duration = 750;
+      const step = now => {
+        const progress = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        element.textContent = String(Math.round(target * eased)) + suffix;
+        if (progress < 1) requestAnimationFrame(step);
+      };
+      element.textContent = '0' + suffix;
+      requestAnimationFrame(step);
+    });
+  }
+
+  function scoreBadgeClass(score) {
+    if (typeof score !== 'number') return 'flat';
+    if (score >= 85) return 'good';
+    if (score >= 65) return 'ok';
+    if (score >= 45) return 'warn';
+    return 'bad';
   }
 
   function bar(percent, color) {
@@ -1020,12 +1068,16 @@
   }
 
   function signed(value) {
-    const number = Number(value) || 0;
+    if (value === null || value === undefined || value === '') return '—';
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '—';
     return number > 0 ? '+' + number : String(number);
   }
 
   function deltaClass(value) {
-    const number = Number(value) || 0;
+    if (value === null || value === undefined || value === '') return 'flat';
+    const number = Number(value);
+    if (!Number.isFinite(number)) return 'flat';
     return number > 0 ? 'up' : number < 0 ? 'down' : 'flat';
   }
 
@@ -1071,30 +1123,33 @@
       const x2 = 100 + (index % 2 ? 112 : 115) * Math.cos(angle), y2 = 100 + (index % 2 ? 112 : 115) * Math.sin(angle);
       return `<line class="tick" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`;
     }).join('');
-    return `<div class="instrument">
+    const report = state.current || {};
+    const countAttr = typeof score === 'number' ? ` data-count="${score}"` : '';
+    return `<div class="instrument" data-band="${scoreBadgeClass(score)}">
       <div class="dial">
         <svg viewBox="0 0 200 200" aria-label="${typeof score === 'number' ? 'Score ' + score + ' out of 100' : 'Score withheld due to incomplete coverage'}" role="img">
           ${ticks}
           <circle class="track" cx="100" cy="100" r="88" fill="none"></circle>
-          <circle class="value" cx="100" cy="100" r="88" fill="none" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+          <circle class="value" cx="100" cy="100" r="88" fill="none" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" data-offset="${offset.toFixed(2)}" data-circumference="${circumference.toFixed(2)}"></circle>
         </svg>
-        <div class="readout"><b class="num">${typeof score === 'number' ? score : '—'}</b><small>out of 100</small></div>
+        <div class="readout"><b class="num"${countAttr}>${typeof score === 'number' ? score : '—'}</b><small>out of 100</small></div>
       </div>
-      <span class="grade-badge">Grade ${esc(state.current.grade)}</span>
-      <p class="coverage-note">${state.current.coverage}% coverage, ${esc(hostOf(state.current.url))}</p>
+      <span class="grade-badge">Grade ${esc(report.grade || '—')}</span>
+      <p class="coverage-note">${report.coverage ?? '—'}% coverage, ${esc(hostOf(report.url || 'target'))}</p>
     </div>`;
   }
 
   function categoryRows(report) {
     return Object.entries(report.categories || {}).map(([name, category]) => {
       const label = name === 'Security' ? 'Security configuration' : name === 'Mobile' ? 'Mobile responsiveness' : name;
+      const countAttr = typeof category.score === 'number' ? ` data-count="${category.score}"` : '';
       return `<div class="cat-row"><div>${esc(label)}<em>${category.passed} passed, ${category.failed} failed, ${category.unavailable} unavailable</em></div>
-        ${bar(category.score === null ? 0 : category.score, colorFor(category.score))}<b>${category.score === null ? '—' : category.score}</b></div>`;
+        ${bar(category.score === null ? 0 : category.score, colorFor(category.score))}<b class="num"${countAttr}>${category.score === null ? '—' : category.score}</b></div>`;
     }).join('');
   }
 
-  function issueList(items) {
-    if (!items.length) return `<div class="empty"><strong>Nothing failed here</strong><span>Automated checks did not find a problem in this category.</span></div>`;
+  function issueList(items, emptyTitle = 'Nothing failed here', emptyText = 'Automated checks did not find a problem in this category.') {
+    if (!items.length) return `<div class="empty"><strong>${esc(emptyTitle)}</strong><span>${esc(emptyText)}</span></div>`;
     return items.map(issue => `<details class="issue" data-sev="${esc(issue.sev)}">
       <summary><span class="severity">${esc(cap(issue.sev))}</span><strong>${esc(issue.name)}</strong><span class="category">${esc(issue.cat)}</span></summary>
       <div class="body">
@@ -1109,6 +1164,83 @@
   function warningList(warnings) {
     if (!warnings || !warnings.length) return '';
     return `<div class="notice"><strong>${warnings.length} check${warnings.length === 1 ? '' : 's'} not evaluated</strong><p>${esc(warnings.map(w => w.name + ' (' + w.status + ')').join(', '))}</p></div>`;
+  }
+
+  function healthOverview(report) {
+    const issues = Array.isArray(report && report.issues) ? report.issues : [];
+    const passed = Array.isArray(report && report.passed) ? report.passed : [];
+    const warnings = Array.isArray(report && report.warnings) ? report.warnings : [];
+    const categories = report && report.categories && typeof report.categories === 'object' ? report.categories : {};
+    const unavailable = Object.values(categories).reduce((sum, category) => sum + (Number(category && category.unavailable) || 0), 0);
+    const severity = { high: 0, medium: 0, low: 0 };
+    issues.forEach(issue => { if (issue && issue.sev in severity) severity[issue.sev] += 1; });
+    return { issues: issues.length, passed: passed.length, warnings: warnings.length, unavailable, severity };
+  }
+
+  function healthOverviewHtml(report) {
+    const health = healthOverview(report);
+    return `<div class="health-grid">
+      <div class="health-item" data-kind="issues"><span class="health-icon"><svg aria-hidden="true"><use href="#i-alert"/></svg></span><div><strong class="num" data-count="${health.issues}">${health.issues}</strong><span>Issues</span></div></div>
+      <div class="health-item" data-kind="passed"><span class="health-icon"><svg aria-hidden="true"><use href="#i-circle-check"/></svg></span><div><strong class="num" data-count="${health.passed}">${health.passed}</strong><span>Passed checks</span></div></div>
+      <div class="health-item" data-kind="warnings"><span class="health-icon"><svg aria-hidden="true"><use href="#i-warning"/></svg></span><div><strong class="num" data-count="${health.warnings}">${health.warnings}</strong><span>Warnings</span></div></div>
+      <div class="health-item" data-kind="unavailable"><span class="health-icon"><svg aria-hidden="true"><use href="#i-info"/></svg></span><div><strong class="num" data-count="${health.unavailable}">${health.unavailable}</strong><span>Unavailable</span></div></div>
+    </div>
+    <div class="severity-row" aria-label="Issue severity breakdown">
+      <span class="sev-badge" data-sev="high">${health.severity.high} high</span>
+      <span class="sev-badge" data-sev="medium">${health.severity.medium} medium</span>
+      <span class="sev-badge" data-sev="low">${health.severity.low} low</span>
+    </div>`;
+  }
+
+  function recommendationsFromReport(report, limit = 4) {
+    if (!report) return [];
+    const prioritized = report.summary && Array.isArray(report.summary.prioritized) ? report.summary.prioritized : [];
+    const order = { high: 0, medium: 1, low: 2 };
+    const issues = (Array.isArray(report.issues) ? [...report.issues] : [])
+      .sort((a, b) => (order[a && a.sev] ?? 3) - (order[b && b.sev] ?? 3));
+    const seen = new Set();
+    const items = [];
+    const add = item => {
+      const key = String(item.title || '').trim().toLowerCase();
+      if (!key || seen.has(key) || items.length >= limit) return;
+      seen.add(key);
+      items.push(item);
+    };
+    prioritized.forEach(entry => {
+      if (!entry) return;
+      const match = issues.find(issue => issue && String(issue.name || '').trim().toLowerCase() === String(entry.title || '').trim().toLowerCase()) || {};
+      add({
+        title: entry.title || match.name || 'Finding',
+        severity: entry.severity || match.sev || 'medium',
+        category: entry.category || match.cat || 'General',
+        impact: entry.impact || match.why || '',
+        fix: entry.fix || match.fix || ''
+      });
+    });
+    issues.forEach(issue => {
+      if (!issue) return;
+      add({
+        title: issue.name || 'Finding',
+        severity: issue.sev || 'medium',
+        category: issue.cat || 'General',
+        impact: issue.why || '',
+        fix: issue.fix || ''
+      });
+    });
+    return items;
+  }
+
+  function recommendationCards(report, limit = 4) {
+    const items = recommendationsFromReport(report, limit);
+    if (!items.length) {
+      return `<div class="empty"><strong>No failed checks in this scan</strong><span>Nothing in the verified findings needs a fix right now. Ask PHANTOM to review the report or keep tracking the site with monitoring.</span>${report && report.id ? `<div><button type="button" class="ghost" data-ask-phantom="${esc(report.id)}"><svg aria-hidden="true"><use href="#i-sparkles"/></svg><span>Ask PHANTOM to review</span></button></div>` : ''}</div>`;
+    }
+    return `<div class="rec-list">${items.map((item, index) => `<article class="rec-card" data-sev="${esc(item.severity)}">
+      <div class="rec-head"><span class="sev-badge" data-sev="${esc(item.severity)}">${esc(cap(item.severity))}</span><span class="rec-cat">${esc(item.category)}</span><span class="rec-rank">Priority ${index + 1}</span></div>
+      <h4>${esc(item.title)}</h4>
+      ${item.impact ? `<p class="rec-impact">${esc(item.impact)}</p>` : ''}
+      <p class="rec-fix"><strong>Fix:</strong> ${esc(item.fix || 'Review this finding and apply the recommended remediation.')}</p>
+    </article>`).join('')}</div>`;
   }
 
   function metricFacts(metrics, labels = {}) {
@@ -1142,7 +1274,7 @@
         <button type="button" class="ghost" data-nav="report">View report</button>
       </div></div>
       <div class="score-layout">
-        <div class="panel instrument-panel">${instrument(report)}</div>
+        <div class="panel instrument-panel">${instrument(report.score)}</div>
         <div class="panel"><h3>Score by category</h3><div class="categories">${categoryRows(report)}</div></div>
       </div>
       <div class="tiles spaced">
@@ -1153,6 +1285,14 @@
         <div class="tile"><span>Links checked</span><b>${links.checked ?? '—'}</b></div>
         <div class="tile"><span>High severity</span><b>${counts.high}</b></div>
       </div>
+      <div class="panel spaced">
+        <div class="panel-title"><h3>Website health overview</h3><span class="panel-meta">${esc(hostOf(report.url))}</span></div>
+        ${healthOverviewHtml(report)}
+      </div>
+      <div class="panel spaced">
+        <div class="panel-title"><div><h3>Smart AI recommendations</h3><p class="panel-sub">Prioritised fixes derived from this scan's verified findings. Ask PHANTOM for deeper guidance.</p></div><button type="button" class="ghost" data-ask-phantom="${esc(report.id)}"><svg aria-hidden="true"><use href="#i-sparkles"/></svg><span>Ask PHANTOM</span></button></div>
+        ${recommendationCards(report, 4)}
+      </div>
       <div class="panel spaced"><h3>Category detail</h3><div class="row-actions">
         <button type="button" class="ghost" data-nav="seo">SEO</button>
         <button type="button" class="ghost" data-nav="mobile">Mobile</button>
@@ -1162,15 +1302,15 @@
       </div></div>
       <div class="summary-box spaced"><h3>${esc(summary.headline || 'Scan summary')}</h3>
         <p class="muted">${esc(summary.coverageNote || '')} ${esc(summary.aiNote || '')}</p>
-        ${(summary.prioritized || []).length ? `<ol>${summary.prioritized.map(i => `<li><strong>${esc(i.title)}</strong>: ${esc(i.fix)}</li>`).join('')}</ol>` : ''}
       </div>
       ${warningList(report.warnings)}
       <div class="tools"><div class="chips">${['all', 'high', 'medium', 'low'].map(value => `<button type="button" class="chip" data-filter="${value}" aria-pressed="${state.filter === value}">${value === 'all' ? 'All issues' : value[0].toUpperCase() + value.slice(1)}</button>`).join('')}</div>
-      <button type="button" class="ghost" data-history-pdf="${esc(report.id)}">Download PDF</button></div>
+      <button type="button" class="ghost" data-history-pdf="${esc(report.id)}"><svg aria-hidden="true"><use href="#i-download"/></svg><span>Download PDF</span></button></div>
       <div id="issue-list">${issueList(filtered)}</div>
       <details class="panel spaced"><summary>${report.passed.length} passed checks</summary>
         <div class="list-rows tight">${report.passed.map(item => `<div class="list-row"><span>${esc(item.cat)}</span><span>${esc(item.name)}</span></div>`).join('')}</div></details>`;
     applyBars(target);
+    animateScores(target);
   }
 
   function categoryView(containerId, categoryNames, title) {
@@ -1377,14 +1517,30 @@
   async function downloadReport(id) {
     showActivity('Generating your security report...', 'The server is building a PDF from the stored scan.');
     setRobotState('busy', 'Generating your security report...', 'The server is assembling the PDF evidence and recommendations.');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 60000);
     try {
       const headers = await authHeaders();
-      const response = await fetch(apiUrl('/report/' + encodeURIComponent(id)), { headers });
+      let response;
+      try {
+        response = await fetch(apiUrl('/report/' + encodeURIComponent(id)), { headers, signal: controller.signal });
+      } catch (failure) {
+        throw new Error(controller.signal.aborted
+          ? 'The scanner API did not respond within 60s while building the PDF at ' + apiBaseLabel() + '.'
+          : 'The scanner API is unavailable at ' + apiBaseLabel() + '. Check the server connection and try again.');
+      }
       if (response.status === 401 && signedIn()) {
         await expireSession('Your session expired before the report could be generated. Sign in again.');
         throw new Error('Your session expired. Sign in again to generate the report.');
       }
-      if (!response.ok) throw new Error('PDF could not be generated (HTTP ' + response.status + ').');
+      if (!response.ok) {
+        let detail = '';
+        try {
+          const type = response.headers.get('content-type') || '';
+          if (type.includes('json')) { const payload = await response.json(); detail = payload && payload.error ? ' — ' + payload.error : ''; }
+        } catch { /* keep the HTTP status message */ }
+        throw new Error('PDF could not be generated (HTTP ' + response.status + ')' + detail + '.');
+      }
       const objectUrl = URL.createObjectURL(await response.blob());
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
@@ -1394,9 +1550,14 @@
       showActivity('Report ready', 'Your PDF download has started.', 'ok');
       setRobotState('ready', 'Report ready', 'The PDF was generated and the download started.');
     } catch (error) {
-      showActivity('Report generation needs attention', error.message, 'error');
-      setRobotState('error', 'Report generation needs attention', error.message);
-      toast(error.message, 'error');
+      const message = error && error.name === 'AbortError'
+        ? 'The scanner API did not respond within 60s while building the PDF.'
+        : (error && error.message) || 'The PDF could not be generated.';
+      showActivity('Report generation needs attention', message, 'error');
+      setRobotState('error', 'Report generation needs attention', message);
+      toast(message, 'error');
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
@@ -1431,7 +1592,8 @@
     const button = $('#history-compare');
     if (!button) return;
     button.disabled = state.historySelection.length !== 2;
-    button.textContent = 'Compare selected (' + state.historySelection.length + '/2)';
+    const label = button.querySelector('span') || button;
+    label.textContent = 'Compare selected (' + state.historySelection.length + '/2)';
   }
 
   async function renderHistory() {
@@ -1467,13 +1629,18 @@
       <div class="compare-grid">${side(comparison.a)}${side(comparison.b)}</div>
       <div class="tiles spaced"><div class="tile"><span>Score change</span><b class="delta ${deltaClass(comparison.scoreDelta)}">${signed(comparison.scoreDelta)}</b></div>
       <div class="tile"><span>Coverage change</span><b class="delta ${deltaClass(comparison.coverageDelta)}">${signed(comparison.coverageDelta)}</b></div>
-      <div class="tile"><span>Improved</span><b>${comparison.changes?.improved ?? 0}</b></div>
-      <div class="tile"><span>Regressed</span><b>${comparison.changes?.regressed ?? 0}</b></div>
-      <div class="tile"><span>Unchanged</span><b>${comparison.changes?.unchanged ?? 0}</b></div></div>
+      <div class="tile"><span class="delta up">Improved</span><b class="num" data-count="${comparison.changes?.improved ?? 0}">${comparison.changes?.improved ?? 0}</b></div>
+      <div class="tile"><span class="delta down">Regressed</span><b class="num" data-count="${comparison.changes?.regressed ?? 0}">${comparison.changes?.regressed ?? 0}</b></div>
+      <div class="tile"><span>Unchanged</span><b class="num" data-count="${comparison.changes?.unchanged ?? 0}">${comparison.changes?.unchanged ?? 0}</b></div></div>
       <div class="panel spaced"><h3>Category deltas</h3>${tableWrap(`<table class="fact-table"><thead><tr><th>Category</th><th>Change</th></tr></thead><tbody>${deltas}</tbody></table>`)}</div>
-      <div class="two-col spaced">${group('New issues', comparison.newIssues || [])}${group('Resolved issues', comparison.resolvedIssues || [])}</div>
+      <div class="two-col spaced">
+        ${group('Improvements — resolved issues', comparison.resolvedIssues || [])}
+        ${group('Regressions — new issues', comparison.newIssues || [])}
+      </div>
       <div class="panel spaced">${group('Persistent issues', comparison.persistentIssues || [])}</div>
       <p class="muted spaced">This diff uses WEBX TEST AI's own checks and weights. It is not a search-ranking prediction or a guarantee of real-world behaviour.</p>`;
+    applyBars(target);
+    animateScores(target);
   }
 
   function pollCompareJob(path) {
@@ -1711,26 +1878,44 @@
     list.appendChild(item);
   }
 
+  function updateScanProgress(percent, label, count) {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const fill = $('#scan-progress-fill');
+    const track = $('#scan-progress-track');
+    const percentEl = $('#scan-progress-percent');
+    const labelEl = $('#scan-progress-label');
+    const countEl = $('#scan-progress-count');
+    if (fill) fill.style.width = clamped + '%';
+    if (track) track.setAttribute('aria-valuenow', String(clamped));
+    if (percentEl) percentEl.textContent = clamped + '%';
+    if (labelEl && label) labelEl.textContent = label;
+    if (countEl && count !== undefined) countEl.textContent = count;
+  }
+
   function setScanState(label, kind) {
     const labelEl = $('#scan-state');
     if (labelEl) labelEl.textContent = label;
     if (kind) status(kind, label);
     const states = {
-      'Connecting': ['busy', 'Connecting to the scanner...', 'Verifying the WEBX API session.'],
-      'Scan queued': ['busy', 'Scan queued...', 'Waiting for an available scanner slot.'],
-      'Scanning': ['busy', 'Scanning website...', 'Following the real scanner stages below.'],
-      'AI is analyzing results': ['busy', 'AI is analyzing results...', 'Your configured provider is reviewing the findings.'],
-      'Preparing explanations': ['busy', 'Preparing report explanations...', 'Built-in rules are writing the findings.'],
-      'Scan completed': ['ready', 'Scan complete', 'Your report is ready to review.'],
-      'Scan failed': ['error', 'Scan needs attention', 'The scanner reported a failure. Review the message below.'],
-      'Scan timed out': ['error', 'Scan timed out', 'The server stopped the scan before it finished.'],
-      'Scan cancelled': ['idle', 'Scan cancelled', 'No report was written for this scan.'],
-      'Scanner unavailable': ['error', 'Scanner unavailable', 'The WEBX API could not be reached.'],
-      'Permission required': ['error', 'Permission required', 'Confirm you own the site or have written permission.']
+      'Connecting': ['busy', 'Connecting to the scanner...', 'Verifying the WEBX API session.', 4, 'Securing the scanner channel…', 'Waiting for the scanner'],
+      'Scan queued': ['busy', 'Scan queued...', 'Waiting for an available scanner slot.', 10, 'Waiting for an available scanner slot…', 'Queued on the server'],
+      'Scanning': ['busy', 'Scanning website...', 'Following the real scanner stages below.', 16, 'Following the real scanner stages…', 'Waiting for the first scanner stage'],
+      'AI is analyzing results': ['busy', 'AI is analyzing results...', 'Your configured provider is reviewing the findings.', 93, 'AI is reviewing the verified findings…', 'Final stage'],
+      'Preparing explanations': ['busy', 'Preparing report explanations...', 'Built-in rules are writing the findings.', 93, 'Writing rule-based explanations…', 'Final stage'],
+      'Scan completed': ['ready', 'Scan complete', 'Your report is ready to review.', 100, 'Report ready to review.', 'Completed'],
+      'Scan failed': ['error', 'Scan needs attention', 'The scanner reported a failure. Review the message below.', 100, 'The scan stopped before finishing.', 'Stopped'],
+      'Scan timed out': ['error', 'Scan timed out', 'The server stopped the scan before it finished.', 100, 'The server stopped the scan.', 'Stopped'],
+      'Scan cancelled': ['idle', 'Scan cancelled', 'No report was written for this scan.', 100, 'The scan was cancelled.', 'Stopped'],
+      'Scanner unavailable': ['error', 'Scanner unavailable', 'The WEBX API could not be reached.', 100, 'The scanner API could not be reached.', 'Unavailable'],
+      'Permission required': ['error', 'Permission required', 'Confirm you own the site or have written permission.', 0, 'Waiting for permission confirmation.', 'Not started']
     };
     const mapped = states[label];
-    if (mapped) setRobotState(mapped[0], mapped[1], mapped[2]);
-    else if (kind === 'error') setRobotState('error', label || 'Scan needs attention', 'Review the message below.');
+    if (mapped) {
+      setRobotState(mapped[0], mapped[1], mapped[2]);
+      if (label !== 'Connecting' || !$('#scan-progress').hidden) {
+        updateScanProgress(mapped[3], mapped[4], mapped[5]);
+      }
+    } else if (kind === 'error') setRobotState('error', label || 'Scan needs attention', 'Review the message below.');
     else if (kind === 'running') setRobotState('busy', label || 'Working...', 'Live status from the WEBX scanner.');
   }
 
@@ -1756,6 +1941,17 @@
       item.textContent = text;
       list.appendChild(item);
     });
+    const count = stages.length;
+    if (count) {
+      const lastMessage = String(stages[count - 1] || '');
+      const isFinal = /writing explanations/i.test(lastMessage);
+      const percent = isFinal ? 93 : Math.min(90, 16 + count * 6);
+      updateScanProgress(
+        percent,
+        isFinal ? (state.aiConfigured ? 'AI is reviewing the verified findings…' : 'Writing rule-based explanations…') : lastMessage,
+        count + ' scanner stage' + (count === 1 ? '' : 's') + ' reported'
+      );
+    }
   }
 
   function scanError(message, label = 'Scan failed', kind = 'error') {
@@ -1791,9 +1987,9 @@
       const job = await api('/scans/' + encodeURIComponent(state.jobId));
       if (!state.jobId) return;
       state.pollFailures = 0;
-      renderStages(job.stages);
       if (job.status === 'queued') {
         setScanState('Scan queued', 'running');
+        renderStages(job.stages);
       } else if (job.status === 'scanning') {
         const stages = Array.isArray(job.stages) ? job.stages : [];
         const lastStage = stages.length ? String(stages[stages.length - 1]) : '';
@@ -1802,6 +1998,7 @@
         } else {
           setScanState('Scanning', 'running');
         }
+        renderStages(job.stages);
       } else if (job.status === 'completed') {
         setScanState('Scan completed', 'ready');
         finishScan(job.report);
@@ -1846,6 +2043,7 @@
     stopTicker();
     $('#scan-progress').hidden = false;
     $('#scan-stages').innerHTML = '';
+    updateScanProgress(0, 'Securing the scanner channel…', 'Waiting for the scanner');
     $('#scan-elapsed').textContent = '0s';
     $('#scan-submit').disabled = true;
     $('#scan-cancel').hidden = false;
@@ -1923,34 +2121,68 @@
           .catch(() => [])));
       recentEvents = batches.flat().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 5);
     } catch { /* monitoring is optional on a fresh installation */ }
-    const averageUptime = monitors.length
-      ? Math.round(monitors.reduce((sum, monitor) => {
-        const value = Number(monitor.uptime);
-        return sum + (Number.isFinite(value) ? (value <= 1 && value > 0 ? value * 100 : value) : 0);
-      }, 0) / monitors.length) + '%'
+    const uptimeValues = monitors.map(monitor => {
+      const value = Number(monitor.uptime);
+      return Number.isFinite(value) ? (value <= 1 && value > 0 ? value * 100 : value) : null;
+    }).filter(value => value !== null);
+    const averageUptime = uptimeValues.length
+      ? Math.round(uptimeValues.reduce((sum, value) => sum + value, 0) / uptimeValues.length)
+      : null;
+    const scoreNumber = Number(stats.averageScore);
+    const scoreCount = Number.isFinite(scoreNumber) && stats.averageScore !== null && stats.averageScore !== undefined
+      ? `<span class="num" data-count="${Math.round(scoreNumber)}">${Math.round(scoreNumber)}</span><small> /100</small>`
       : '—';
-    target.innerHTML = `<div class="stat"><span>Stored scans</span><b class="num">${stats.total ?? 0}</b></div>
-      <div class="stat"><span>Average score</span><b class="num">${stats.averageScore ?? '—'}<small> /100</small></b></div>
-      <div class="stat"><span>High-severity findings</span><b class="num">${stats.highIssues ?? 0}</b></div>
-      <div class="stat"><span>Last scan</span><b class="stat-inline">${stats.lastScanAt ? esc(timestamp(stats.lastScanAt)) : '—'}</b></div>
-      <div class="stat"><span>Active monitors</span><b class="num">${monitors.length}</b></div>
-      <div class="stat"><span>Average uptime</span><b class="num">${averageUptime}</b></div>`;
+    const totalCount = Number(stats.total) || 0;
+    const highCount = Number(stats.highIssues) || 0;
+    target.innerHTML = `
+      <div class="stat stat-scans"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-history"/></svg></span><div class="stat-body"><span>Stored scans</span><b class="num" data-count="${totalCount}">${totalCount}</b></div></div>
+      <div class="stat stat-score"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-gauge"/></svg></span><div class="stat-body"><span>Average score</span><b>${scoreCount}</b></div></div>
+      <div class="stat stat-high"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-alert"/></svg></span><div class="stat-body"><span>High-severity findings</span><b class="num" data-count="${highCount}">${highCount}</b></div></div>
+      <div class="stat stat-last"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-clock"/></svg></span><div class="stat-body"><span>Last scan</span><b class="stat-inline">${stats.lastScanAt ? esc(timestamp(stats.lastScanAt)) : '—'}</b></div></div>
+      <div class="stat stat-monitors"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-activity"/></svg></span><div class="stat-body"><span>Active monitors</span><b class="num" data-count="${monitors.length}">${monitors.length}</b></div></div>
+      <div class="stat stat-uptime"><span class="stat-icon"><svg aria-hidden="true"><use href="#i-wifi"/></svg></span><div class="stat-body"><span>Average uptime</span><b>${averageUptime === null ? '—' : `<span class="num" data-count="${averageUptime}" data-count-suffix="%">${averageUptime}%</span>`}</b></div></div>`;
+    animateScores(target);
     const latestPanel = $('#dash-latest');
     if (!latest) {
-      latestPanel.innerHTML = empty('No assessments yet', 'Run your first scan to see the quality score and category breakdown.', 'scan');
+      latestPanel.innerHTML = `<div class="panel-title"><h3>Latest assessment</h3></div>` + empty('No assessments yet', 'Run your first scan to see the quality score and category breakdown.', 'scan');
     } else {
-      latestPanel.innerHTML = `<h3>Latest: ${esc(hostOf(latest.url))}</h3>
+      const latestHealth = healthOverview(latest);
+      latestPanel.innerHTML = `<div class="panel-title"><h3>Latest: ${esc(hostOf(latest.url))}</h3><span class="grade" data-grade="${latest.score >= 85 ? 'present' : latest.score >= 65 ? 'weak' : 'missing'}">${esc(latest.grade || '—')}</span></div>
         <div class="cat-row lead"><div>Overall score<em>${esc(latest.grade)}, ${latest.coverage}% coverage</em></div>
-        ${bar(typeof latest.score === 'number' ? latest.score : 0, colorFor(latest.score))}<b>${latest.score ?? '—'}</b></div>
-        <div class="cat-row"><div>Issues<em>${latest.issues.length} failed checks</em></div>${bar(Math.min(100, latest.issues.length * 8), 'var(--warn)')}<b>${latest.issues.length}</b></div>
-        <div class="row-actions"><button type="button" class="ghost" data-nav="results">Open results</button><button type="button" class="ghost" data-nav="report">View report</button></div>`;
+        ${bar(typeof latest.score === 'number' ? latest.score : 0, colorFor(latest.score))}<b class="num"${typeof latest.score === 'number' ? ` data-count="${latest.score}"` : ''}>${latest.score ?? '—'}</b></div>
+        <div class="cat-row"><div>Issues<em>${latest.issues.length} failed checks · ${latestHealth.passed} passed</em></div>${bar(Math.min(100, latest.issues.length * 8), 'var(--warn)')}<b class="num" data-count="${latest.issues.length}">${latest.issues.length}</b></div>
+        <p class="muted latest-meta">Scanned ${esc(timestamp(latest.finishedAt))} · ${latestHealth.warnings} warnings · ${latestHealth.unavailable} unavailable</p>
+        <div class="row-actions"><button type="button" class="ghost" data-nav="results"><svg aria-hidden="true"><use href="#i-chart"/></svg><span>Open results</span></button><button type="button" class="ghost" data-nav="report"><svg aria-hidden="true"><use href="#i-file"/></svg><span>View report</span></button></div>`;
       applyBars(latestPanel);
+    }
+    const healthPanel = $('#dash-health');
+    if (healthPanel) {
+      if (!latest) {
+        healthPanel.innerHTML = `<div class="panel-title"><h3>Website health overview</h3></div>` + empty('Health overview pending', 'Complete a scan to see issues, warnings, passed checks and unavailable checks.', 'scan');
+      } else {
+        healthPanel.innerHTML = `<div class="panel-title"><h3>Website health overview</h3><span class="panel-meta">${esc(hostOf(latest.url))}</span></div>${healthOverviewHtml(latest)}`;
+        animateScores(healthPanel);
+      }
+    }
+    const recsPanel = $('#dash-recs');
+    if (recsPanel) {
+      if (!latest) {
+        recsPanel.innerHTML = `<div class="panel-title"><div><h3>Smart AI recommendations</h3><p class="panel-sub">Prioritised fixes appear here once a real scan is stored.</p></div></div>` + empty('No recommendations yet', 'Run a scan, then ask PHANTOM to explain the verified findings and fixes.', 'scan');
+      } else {
+        const recs = recommendationsFromReport(latest, 3);
+        recsPanel.innerHTML = `<div class="panel-title"><div><h3>Smart AI recommendations</h3><p class="panel-sub">Top priorities from the latest scan for ${esc(hostOf(latest.url))}. Every fix maps to a verified finding.</p></div><button type="button" class="ghost" data-ask-phantom="${esc(latest.id)}"><svg aria-hidden="true"><use href="#i-sparkles"/></svg><span>Ask PHANTOM</span></button></div>
+          ${recs.length ? recommendationCards(latest, 3) : `<div class="empty"><strong>No failed checks in the latest scan</strong><span>Review passed checks or track the site with monitoring.</span></div>`}`;
+      }
     }
     const activity = $('#dash-history');
     if (!(state.history || []).length) {
       activity.innerHTML = `<p class="muted">No recent activity. <button type="button" class="table-button" data-nav="scan">Run a scan</button></p>`;
     } else {
-      activity.innerHTML = `<div class="list-rows">${state.history.slice(0, 5).map(item => `<div class="list-row"><span>${esc(hostOf(item.url))}<span class="sub">${esc(timestamp(item.finishedAt))}</span></span><span>${item.score ?? '—'}</span></div>`).join('')}</div>`;
+      activity.innerHTML = `<ol class="timeline">${state.history.slice(0, 5).map(item => `<li class="timeline-item">
+        <span class="timeline-dot" data-band="${scoreBadgeClass(item.score)}" aria-hidden="true"></span>
+        <div class="timeline-copy"><strong>${esc(hostOf(item.url))}</strong><span>${esc(timestamp(item.finishedAt))} · ${item.issueCount ?? 0} issues</span></div>
+        <span class="timeline-score" data-band="${scoreBadgeClass(item.score)}">${item.score ?? '—'}</span>
+      </li>`).join('')}</ol>`;
     }
     const monitorPanel = $('#dash-monitors');
     monitorPanel.innerHTML = monitors.length
@@ -2049,11 +2281,11 @@
       if (!status.enabled) {
         badgeState = 'missing';
         badgeText = 'Not configured';
-        detailText = 'Set PHANTOM_AGENT_TOKEN on the backend. The phone bridge stays disabled until then.';
+        detailText = 'Set PHANTOM_AGENT_TOKEN on the backend. The PHANTOM bridge stays disabled until then.';
       } else if (!status.online) {
         badgeState = 'missing';
-        badgeText = 'Phone offline';
-        detailText = 'Start agent/start-phantom.sh on the phone. The bridge reconnects automatically.';
+        badgeText = 'Model offline';
+        detailText = 'Start the PHANTOM bridge on the box. It reconnects automatically.';
       } else if (status.busy) {
         badgeState = 'configured';
         badgeText = 'Busy';
@@ -2068,9 +2300,34 @@
     }
     if (badge) {
       badge.dataset.state = badgeState;
-      badge.textContent = badgeText;
+      badge.textContent = state.phantom.busy ? 'Thinking…' : badgeText;
     }
     if (detail) detail.textContent = detailText;
+
+    const panel = $('#phantom-panel');
+    if (panel) panel.dataset.state = state.phantom.busy ? 'busy' : badgeState;
+    const activity = $('#phantom-activity');
+    if (activity) activity.hidden = !state.phantom.busy;
+    const sendButton = $('#phantom-send');
+    if (sendButton) {
+      sendButton.disabled = Boolean(state.phantom.busy);
+      if (state.phantom.busy) sendButton.setAttribute('aria-busy', 'true');
+      else sendButton.removeAttribute('aria-busy');
+    }
+    const sideState = $('#phantom-side-state');
+    if (sideState) {
+      let sideKey = 'checking';
+      let sideText = 'Checking bridge…';
+      if (status && status.enabled && status.online) {
+        sideKey = state.phantom.busy || status.busy ? 'busy' : 'online';
+        sideText = state.phantom.busy ? 'Thinking…' : status.model || 'Online';
+      } else if (status) {
+        sideKey = 'offline';
+        sideText = status.enabled ? 'Bridge offline' : 'Not configured';
+      }
+      sideState.dataset.state = sideKey;
+      sideState.textContent = sideText;
+    }
 
     const context = $('#phantom-context');
     const label = $('#phantom-context-label');
@@ -2081,7 +2338,7 @@
 
     const messages = state.phantom.messages;
     if (!messages.length) {
-      target.innerHTML = '<div class="phantom-empty">PHANTOM AI is ready. Ask about a scan, a bug, Node.js, HTML/CSS/JavaScript, performance or accessibility. Responses can take a minute on the phone CPU.</div>';
+      target.innerHTML = '<div class="phantom-empty"><span class="phantom-empty-orb" aria-hidden="true"></span><div><strong>PHANTOM AI is standing by.</strong><span>Ask about a scan, a bug, Node.js, HTML/CSS/JavaScript, performance or accessibility. Responses run locally on the box CPU and take a few seconds.</span></div></div>';
       return;
     }
     target.innerHTML = messages.map(message => {
@@ -2148,7 +2405,7 @@
       });
     } catch (error) {
       if (error && error.name === 'AbortError') throw error;
-      throw new Error('The PHANTOM bridge could not be reached. Check the backend and phone connection.');
+      throw new Error('The PHANTOM bridge could not be reached. Check the backend and the PHANTOM bridge on the box.');
     }
 
     if (!response.ok) {
@@ -2584,8 +2841,63 @@
     } catch { /* a fresh installation has no reports yet */ }
   }
 
+  async function retryApiConnection() {
+    const button = $('#api-retry');
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    status('busy', 'Reconnecting');
+    try {
+      const health = await api('/health', { timeoutMs: 12000 });
+      state.health = health;
+      if (!state.session) {
+        try { state.session = await api('/session', { timeoutMs: 12000 }); } catch { /* session is optional for health */ }
+      }
+      hideApiNotice();
+      status('ready', 'Scanner ready');
+      setRobotState('ready', 'PHANTOM is ready', 'Connection to the WEBX scanner restored.');
+      setAuthRobot('ok', 'Connection restored.');
+      toast('Scanner API connection restored.');
+      if (signedIn()) {
+        try { await loadAccount(); } catch { /* account panel stays read-only */ }
+        try { await loadAiAvailability(); } catch { /* optional providers */ }
+        try { await loadPhantomStatus(); } catch { /* optional bridge */ }
+      }
+      if (state.currentView === 'platform') renderPlatform();
+      if (state.currentView === 'monitors') renderMonitors();
+      if (state.currentView === 'history') renderHistory();
+      if (state.currentView === 'ai') { loadProviders(); loadPhantomStatus(); }
+      await renderDashboard();
+    } catch (error) {
+      showApiNotice(apiFailureDetail(error), 'Scanner API unavailable');
+      status('error', 'API unavailable');
+      setRobotState('error', 'Scanner API unavailable', error.message);
+      toast('Still cannot reach the scanner API.', 'error');
+    } finally {
+      if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+    }
+  }
+
+  function wireNavDrawer() {
+    const toggle = $('#nav-toggle');
+    const close = $('#nav-close');
+    const scrim = $('#nav-scrim');
+    if (toggle) toggle.addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-open')));
+    if (close) close.addEventListener('click', () => setNavOpen(false));
+    if (scrim) scrim.addEventListener('click', () => setNavOpen(false));
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && document.body.classList.contains('nav-open')) {
+        setNavOpen(false);
+        if (toggle) toggle.focus();
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 1080 && document.body.classList.contains('nav-open')) setNavOpen(false);
+    });
+  }
+
   function wire() {
-    wireAdGate();
+    wireNavDrawer();
+    const apiRetry = $('#api-retry');
+    if (apiRetry) apiRetry.addEventListener('click', () => runAction(retryApiConnection));
     const authForm = $('#email-auth-form');
     if (authForm) authForm.addEventListener('submit', handleEmailAuth);
     const modeToggle = $('#auth-mode-toggle');
@@ -2681,12 +2993,21 @@
         return;
       }
       const askPhantom = event.target.closest('[data-ask-phantom]');
-      if (askPhantom) { event.preventDefault(); askPhantomScan(askPhantom.dataset.askPhantom); return; }
+      if (askPhantom) { event.preventDefault(); runAction(() => askPhantomScan(askPhantom.dataset.askPhantom)); return; }
+      const promptChip = event.target.closest('[data-phantom-prompt]');
+      if (promptChip) {
+        event.preventDefault();
+        const prompt = promptChip.dataset.phantomPrompt || '';
+        const input = $('#phantom-input');
+        if (input) input.value = '';
+        runAction(() => sendPhantom(prompt));
+        return;
+      }
       const monitorAction = event.target.closest('[data-monitor-action]');
-      if (monitorAction) { event.preventDefault(); withAd('monitor action', () => handleMonitorAction(monitorAction)); return; }
+      if (monitorAction) { event.preventDefault(); runAction(() => handleMonitorAction(monitorAction)); return; }
       const open = event.target.closest('[data-open]');
       if (open) {
-        withAd('open report', async () => {
+        runAction(async () => {
           state.current = await api('/scan/' + encodeURIComponent(open.dataset.open));
           renderAll();
           navigate('results');
@@ -2694,10 +3015,10 @@
         return;
       }
       const pdf = event.target.closest('[data-history-pdf]');
-      if (pdf) { withAd('PDF report', () => downloadReport(pdf.dataset.historyPdf)); return; }
+      if (pdf) { runAction(() => downloadReport(pdf.dataset.historyPdf)); return; }
       if (event.target.closest('#history-compare')) {
         if (state.historySelection.length !== 2) return;
-        withAd('stored report comparison', async () => {
+        runAction(async () => {
           const comparison = await api('/history/compare?a=' + encodeURIComponent(state.historySelection[0]) + '&b=' + encodeURIComponent(state.historySelection[1]));
           navigate('compare');
           renderComparison(comparison, 'Stored scan comparison');
@@ -2706,7 +3027,7 @@
       }
       const del = event.target.closest('[data-delete]');
       if (del) {
-        withAd('delete scan', async () => {
+        runAction(async () => {
           await api('/scan/' + encodeURIComponent(del.dataset.delete), { method: 'DELETE' });
           if (state.current && state.current.id === del.dataset.delete) state.current = null;
           state.historySelection = state.historySelection.filter(id => id !== del.dataset.delete);
@@ -2731,7 +3052,7 @@
         payload.time = field('time').value || '09:00';
         if (frequency === 'weekly') payload.day = Number(field('day').value);
       }
-      withAd('save monitor schedule', async () => {
+      runAction(async () => {
         await api('/monitors/' + encodeURIComponent(id) + '/schedule', { method: 'PUT', body: JSON.stringify(payload) });
         toast('Schedule saved.');
         await renderMonitors();
@@ -2768,27 +3089,27 @@
     });
     $('#hero-form').addEventListener('submit', event => {
       event.preventDefault();
-      withAd('new scan', () => startFromHero($('#hero-url').value));
+      runAction(() => startFromHero($('#hero-url').value));
     });
     $('#hero-url').addEventListener('input', () => { $('#hero-error').hidden = true; });
     $('#scan-form').addEventListener('submit', event => {
       event.preventDefault();
-      withAd('new scan', () => startScan($('#scan-url').value));
+      runAction(() => startScan($('#scan-url').value));
     });
     $('#scan-url').addEventListener('input', () => {
       $('#scan-error').hidden = true;
       $('#scan-retry').hidden = true;
     });
-    $('#scan-cancel').addEventListener('click', () => withAd('cancel scan', cancelScan));
-    $('#scan-retry').addEventListener('click', () => withAd('retry scan', () => startScan(state.lastUrl)));
+    $('#scan-cancel').addEventListener('click', () => runAction(cancelScan));
+    $('#scan-retry').addEventListener('click', () => runAction(() => startScan(state.lastUrl)));
     const domainForm = $('#domain-form');
     if (domainForm) domainForm.addEventListener('submit', createDomain);
-    $('#monitor-form').addEventListener('submit', event => { event.preventDefault(); withAd('add monitor', addMonitor); });
+    $('#monitor-form').addEventListener('submit', event => { event.preventDefault(); runAction(addMonitor); });
     $('#compare-form').addEventListener('submit', event => {
       event.preventDefault();
-      withAd('website comparison', () => startWebsiteCompare($('#compare-a').value, $('#compare-b').value));
+      runAction(() => startWebsiteCompare($('#compare-a').value, $('#compare-b').value));
     });
-    $('#history-clear').addEventListener('click', () => withAd('clear history', async () => {
+    $('#history-clear').addEventListener('click', () => runAction(async () => {
       if (!window.confirm('Delete all stored scans? This cannot be undone.')) return;
       await api('/history', { method: 'DELETE' });
       state.current = null;
@@ -2800,11 +3121,11 @@
     $('#report-download').addEventListener('click', event => {
       if (!state.current) return;
       event.preventDefault();
-      withAd('PDF report', () => downloadReport(state.current.id));
+      runAction(() => downloadReport(state.current.id));
     });
     $('#settings-form').addEventListener('submit', event => {
       event.preventDefault();
-      withAd('save settings', async () => {
+      runAction(async () => {
         const patch = {};
         for (const key of ['crawlDepth', 'maxPages', 'maxLinks', 'concurrency']) patch[key] = $('#set-' + key).value;
         try {
@@ -2821,13 +3142,13 @@
         }
       });
     });
-    $('#settings-reset').addEventListener('click', () => withAd('reset settings', async () => {
+    $('#settings-reset').addEventListener('click', () => runAction(async () => {
       const data = await api('/settings/reset', { method: 'POST' });
       state.settings = data.settings;
       for (const key of Object.keys(data.settings)) $('#set-' + key).value = data.settings[key];
       toast('Defaults restored.');
     }));
-    $('#token-save').addEventListener('click', () => withAd('save access token', () => {
+    $('#token-save').addEventListener('click', () => runAction(() => {
       state.token = $('#auth-token').value.trim();
       if (state.token) sessionStorage.setItem('webx.token', state.token);
       else sessionStorage.removeItem('webx.token');
@@ -2855,16 +3176,18 @@
     try {
       state.session = await api('/session');
       state.health = await api('/health');
+      hideApiNotice();
       status('ready', 'Scanner ready');
       const user = state.googleUser;
-      setRobotState('ready', 'WEBX AI is ready', user && user.email ? 'Signed in as ' + user.email + '.' : 'Signed in and waiting for your next scan.');
+      setRobotState('ready', 'PHANTOM is ready', user && user.email ? 'Signed in as ' + user.email + '.' : 'Signed in and waiting for your next scan.');
     } catch (error) {
       toast('Could not reach the scanner API: ' + error.message, 'error');
       status('error', 'API unavailable');
       setRobotState('error', 'Scanner API unavailable', error.message);
       showActivity('Scanner API unavailable', error.message, 'error');
-      const healthUrl = API_BASE ? API_BASE + '/api/health' : '/api/health';
-      showApiNotice('The scanner API could not be reached at ' + healthUrl + '. Static-only hosting serves the interface but cannot run scans, monitors or PDF generation. Run the Node.js backend and set WEBX_CONFIG.apiBase in config.js to its HTTPS origin.');
+      const sideState = $('#phantom-side-state');
+      if (sideState) { sideState.dataset.state = 'offline'; sideState.textContent = 'Backend offline'; }
+      showApiNotice(apiFailureDetail(error), 'Scanner API unavailable');
     }
     await loadAccount();
     await loadAiAvailability();
@@ -2884,7 +3207,7 @@
   }
 
   async function init() {
-    bootStatus('Initializing WEBX AI...');
+    bootStatus('Initializing PHANTOM core...');
     const bootSafety = window.setTimeout(hideBoot, 9000);
     try {
       wire();
@@ -2892,7 +3215,7 @@
       navigate(location.hash.slice(1) || 'dashboard');
       if (!signedIn()) {
         status('idle', 'Scanner idle');
-        setAuthRobot('idle', 'WEBX AI is ready to verify you.');
+        setAuthRobot('idle', 'PHANTOM is ready to verify you.');
         renderLogin();
         return;
       }

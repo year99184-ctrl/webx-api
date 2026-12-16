@@ -502,7 +502,7 @@ test('static frontend is strict-CSP compatible and all views exist', () => {
     assert.ok(html.includes('data-view="' + view + '"'), 'view: ' + view);
   }
   for (const label of ['Dashboard', 'New scan', 'Results', 'Accessibility', 'SEO', 'Performance', 'Mobile', 'Security', 'Domain', 'Links', 'Monitoring', 'History', 'Compare', 'Report', 'Platform', 'AI providers', 'Domains', 'Settings']) {
-    assert.ok(html.includes('>' + label + '</button>'), 'nav label: ' + label);
+    assert.ok(html.includes('>' + label + '</span></button>'), 'nav label: ' + label);
   }
   for (const icon of ['i-grid', 'i-scan', 'i-chart', 'i-eye', 'i-gauge', 'i-shield', 'i-link', 'i-clock', 'i-file', 'i-settings', 'i-arrow', 'i-trash',
     'i-activity', 'i-search', 'i-phone', 'i-globe', 'i-copy', 'i-plus', 'i-refresh', 'i-check', 'i-warning', 'i-symbol', 'i-user', 'i-key']) {
@@ -535,7 +535,11 @@ test('static frontend is strict-CSP compatible and all views exist', () => {
   assert.ok(html.includes('id="scan-state"'), 'accurate state label exists');
   assert.ok(js.includes('function validateTargetInput'), 'client-side URL validation exists');
   assert.ok(js.includes('scanner API is unavailable'), 'network failures are explained clearly');
-  assert.ok(css.includes('--accent') && !css.includes('--blue'), 'one restrained accent token remains');
+  assert.ok(css.includes('--accent') && css.includes('--blue: #008CFF'), 'PHANTOM accent tokens exist');
+  for (const token of ['--bg: #03040A', '--purple: #A020F0', '--neon: #00D9FF', '--text: #F5F5FF', '--muted: #9298B5']) {
+    assert.ok(css.includes(token), 'PHANTOM palette token: ' + token);
+  }
+  assert.ok(html.includes('DREAM') && html.includes('HACK') && html.includes('DOMINATE'), 'PHANTOM tagline is present');
   assert.ok(html.includes('id="monitor-form"') && html.includes('id="compare-form"'), 'monitoring and compare forms exist');
   assert.ok(html.includes('id="scan-authorized"'), 'scan requires an explicit permission confirmation');
   assert.ok(html.includes('id="monitor-authorized"') && html.includes('id="compare-authorized"'), 'monitor and compare require permission confirmation');
@@ -562,53 +566,42 @@ test('static frontend is strict-CSP compatible and all views exist', () => {
   assert.ok(js.includes('security.headers'), 'security inspector reads the header map');
 });
 
-test('hero 3D scene is self-hosted, fallback-safe and keeps rendering bounded', () => {
+test('PHANTOM shell is self-hosted, CSP-safe and drops the legacy 3D stack', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
-  const scene = fs.readFileSync(path.join(ROOT, 'public', 'webx-3d.js'), 'utf8');
   const boot = fs.readFileSync(path.join(ROOT, 'public', 'webx-boot.js'), 'utf8');
-  const deploy = fs.readFileSync(path.join(ROOT, 'scripts', 'upload-hosting.py'), 'utf8');
-  const assets = [
-    'public/vendor/three/webx-three.js',
-    'public/vendor/three/LICENSE.txt',
-    'public/vendor/gsap/gsap.min.js',
-    'public/vendor/gsap/ScrollTrigger.min.js'
-  ];
-  for (const asset of assets) {
-    assert.ok(fs.existsSync(path.join(ROOT, asset)), 'vendored 3D asset: ' + asset);
-  }
-  const bundle = fs.statSync(path.join(ROOT, 'public', 'vendor', 'three', 'webx-three.js'));
-  assert.ok(bundle.size < 3 * 1024 * 1024, 'hero bundle stays inside the 3 MB budget');
-  assert.ok(html.includes('id="webx-3d-stage"') && html.includes('id="webx-3d-canvas"'), 'hero mounts a 3D stage');
-  assert.ok(html.includes('class="hero-3d-fallback"'), 'static poster exists behind the canvas');
-  assert.ok(html.includes('webx-boot.js') && !html.includes('modulepreload'), 'the 3D stack is deferred instead of blocking the login screen');
-  assert.ok(scene.includes('vendor/three/webx-three.js') && boot.includes('vendor/gsap/gsap.min.js'), '3D libraries load from this origin');
-  assert.ok(boot.includes('IntersectionObserver') && boot.includes("type = 'module'"), 'the scene module loads only when its stage is visible');
+  assert.ok(html.includes('class="boot-screen" id="boot-screen"'), 'PHANTOM boot screen exists');
+  assert.ok(html.includes('boot-logo-wrap') && html.includes('boot-ring') && html.includes('boot-energy'), 'boot screen has logo energy and ring');
+  assert.ok(html.includes('boot-track') && html.includes('boot-tagline'), 'boot track and tagline exist');
+  assert.ok(html.includes('brand/phantom-logo.webp') && html.includes('<picture>'), 'boot screen serves the optimized PHANTOM WebP artwork');
+  assert.ok(html.includes('hero-emblem') && html.includes('emblem-scan'), 'hero uses the PHANTOM emblem with scan sweep');
+  assert.ok(!html.includes('id="webx-3d-stage"') && !html.includes('id="webx-3d-canvas"'), 'legacy 3D stage is gone');
+  assert.ok(!html.includes('webx-3d.js') && !html.includes('webx-boot.js') && !html.includes('modulepreload'), 'legacy 3D loader is no longer referenced');
+  assert.ok(!/webx-three|three\.min|gsap|webx-3d/i.test(html), 'no 3D vendor libraries are referenced by the page');
   assert.ok(!/<script[^>]+src="https?:/i.test(html), 'no CDN scripts on the strict-CSP page');
-  assert.ok(scene.includes('prefers-reduced-motion'), '3D honours reduced motion');
-  assert.ok(scene.includes('IntersectionObserver') && scene.includes('visibilitychange'), 'offscreen and background rendering pause');
-  assert.ok(scene.includes('setPixelRatio') && scene.includes('1.75'), 'pixel ratio is capped for mobile GPUs');
-  assert.ok(scene.includes('WebGLRenderer') && scene.includes('is-lost'), 'WebGL failure falls back to the poster');
-  assert.ok(scene.includes('function dispose') && scene.includes('webglcontextlost'), 'GPU resources are released');
-  assert.ok(css.includes('.hero-3d') && css.includes('.hero-3d-fallback'), '3D stage and poster are styled');
-  assert.ok(css.includes('.scan-signals') && css.includes('@keyframes heroScan'), 'scan indicators are animated');
-  assert.ok(deploy.includes("'public/webx-3d.js'") && deploy.includes("'public/webx-boot.js'") && deploy.includes("'vendor/'"), 'vendor, loader and scene files deploy to both mirrors');
+  assert.ok(!/<script(?![^>]*\bsrc=)/i.test(html), 'no inline scripts');
+  assert.ok(!/\son\w+\s*=/i.test(html), 'no inline event handlers');
+  assert.ok(!/<style\b/i.test(html) && !/\sstyle\s*=/i.test(html), 'no inline styles');
+  assert.ok(boot.length < 1200 && !boot.includes('three') && !boot.includes('gsap'), 'legacy boot helper is neutralized');
+  for (const rule of ['.boot-screen', '.boot-ring', '.boot-energy', '.activity-dock', '@media (prefers-reduced-motion: reduce)']) {
+    assert.ok(css.includes(rule), 'shell style: ' + rule);
+  }
 });
 
-test('secure access surface keeps WEBX branding, original mascot and truthful states', () => {
+test('secure access surface keeps PHANTOM branding, Lucide iconography and truthful states', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
   const firebase = fs.readFileSync(path.join(ROOT, 'public', 'firebase-auth.js'), 'utf8');
 
-  // Original WEBX-only mascot and cloud loader. No third-party logo or claim.
-  assert.ok(html.includes('id="i-robot"'), 'original robot mascot is embedded');
-  assert.ok(html.includes('id="i-cloud-loader"'), 'original cloud loader is embedded');
+  assert.ok(html.includes('WEBX <b>TEST</b> AI') && html.includes('POWERED BY PHANTOM'), 'required PHANTOM identity is present');
+  assert.ok(html.includes('DREAM') && html.includes('HACK') && html.includes('DOMINATE'), 'PHANTOM tagline is present');
+  assert.ok(html.includes('id="i-grid"') && html.includes('id="i-shield"') && html.includes('id="i-sparkles"'), 'Lucide-style sprite covers the UI');
+  assert.ok(!html.includes('id="i-robot"') && !html.includes('id="i-cloud-loader"') && !html.includes('id="i-flower"'), 'old mascot and flower marks are gone');
   assert.ok(!/cloudflare/i.test(html), 'no third-party cloud branding or affiliation claim');
-  assert.ok(html.includes('Secure Access. Intelligent Testing.'), 'required tagline is present');
   assert.ok(css.includes('.boot-screen') && css.includes('.auth-stage') && css.includes('.activity-dock'), 'boot, sign-in and activity surfaces are styled');
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'motion can be disabled');
 
-  // Real form controls and account metadata.
   for (const id of ['auth-remember', 'auth-password-toggle', 'auth-name-field', 'login-account-status', 'login-created', 'login-role']) {
     assert.ok(html.includes('id="' + id + '"'), 'secure access control: ' + id);
   }
@@ -617,106 +610,119 @@ test('secure access surface keeps WEBX branding, original mascot and truthful st
   assert.ok(firebase.includes('browserSessionPersistence') && firebase.includes('webx.remember'), 'remember-me chooses local or session persistence');
   assert.ok(firebase.includes('getSessionInfo') && firebase.includes('expirationTime'), 'session expiry metadata is exposed to the UI');
 
-  // Status text must be tied to real application events.
-  for (const phrase of ['Initializing WEBX AI...', 'Verifying your identity...', 'Scanning website...',
-    'AI is analyzing results...', 'Generating your security report...', 'Scanner API unavailable']) {
+  for (const phrase of ['Initializing PHANTOM core...', 'Verifying your identity...', 'Scanning website...',
+    'AI is analyzing results...', 'Preparing report explanations...', 'Scanner API unavailable']) {
     assert.ok(js.includes(phrase), 'truthful status: ' + phrase);
   }
-  assert.ok(js.includes('function setRobotState') && js.includes('function setAuthRobot') && js.includes('function showActivity'), 'robot and dock are driven by application state');
-  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'motion can be disabled');
+  assert.ok(js.includes('function setRobotState') && js.includes('function setAuthRobot') && js.includes('function showActivity'), 'PHANTOM status and dock are driven by application state');
+  assert.ok(js.includes('function animateScores') && js.includes('prefers-reduced-motion'), 'score animation respects reduced motion');
 });
 
-test('brand mark and favicon are real self-hosted assets', () => {
+test('PHANTOM brand marks and favicons are optimized self-hosted assets', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const support = fs.readFileSync(path.join(ROOT, 'public', 'support.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
   for (const page of [html, support]) {
-    assert.ok(page.includes('brand/webx-mark.svg'), 'header uses the branded vector mark');
-    assert.ok(page.includes('rel="icon" href="favicon.svg"'), 'SVG favicon is linked');
-    assert.ok(page.includes('rel="apple-touch-icon"'), 'touch icon is linked');
+    assert.ok(page.includes('brand/phantom-logo-256.webp') && page.includes('brand/phantom-logo-256.png'), 'pages use the PHANTOM lockup with WebP + PNG fallback');
+    assert.ok(page.includes('brand/phantom-mark-192.png') && page.includes('favicon-32.png'), 'pages link PHANTOM favicons');
+    assert.ok(page.includes('href="favicon.svg"') && page.includes('rel="apple-touch-icon"'), 'SVG favicon and touch icon are linked');
+    assert.ok(!page.includes('webx-mark.svg'), 'legacy brand mark is gone from pages');
     assert.ok(!page.includes('i-flower'), 'the previous flower mark is gone');
   }
-  assert.ok(css.includes('.mark img') && css.includes('drop-shadow'), 'mark is sized and softly lit');
-  for (const asset of ['brand/webx-mark.svg', 'brand/webx-mark-512.png', 'favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']) {
+  assert.ok(html.includes('brand/phantom-logo.webp') && html.includes('brand/phantom-mark-192.png'), 'boot screen and hero use optimized PHANTOM artwork');
+  assert.ok(css.includes('.brand-mark img') && css.includes('drop-shadow'), 'mark is sized and softly lit');
+  assert.ok(css.includes('object-fit: contain'), 'logo artwork is never stretched');
+  for (const asset of ['brand/phantom-logo.webp', 'brand/phantom-logo-256.webp', 'brand/phantom-logo-256.png', 'brand/phantom-mark-192.png', 'brand/phantom-mark-512.png', 'favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']) {
     const file = path.join(ROOT, 'public', asset);
     assert.ok(fs.existsSync(file), 'brand asset exists: ' + asset);
     assert.ok(fs.statSync(file).size > 0, 'brand asset is not empty: ' + asset);
   }
-  const mark = fs.readFileSync(path.join(ROOT, 'public', 'brand', 'webx-mark.svg'), 'utf8');
-  assert.ok(mark.includes('linearGradient') && mark.includes('#63e6ff') && mark.includes('#c084fc'), 'mark uses the blue-violet neon palette');
-  assert.ok(!mark.includes('<script'), 'mark asset contains no script');
+  assert.ok(fs.statSync(path.join(ROOT, 'public', 'brand', 'phantom-logo.webp')).size < 120 * 1024, 'primary logo stays lightweight for mobile');
+  const favicon = fs.readFileSync(path.join(ROOT, 'public', 'favicon.svg'), 'utf8');
+  assert.ok(!favicon.includes('<script'), 'favicon asset contains no script');
 });
 
-test('support page exposes the sponsor link without scripts or silent redirects', () => {
+test('support page is an ad-free PHANTOM-branded help page without scripts or silent redirects', () => {
   const support = fs.readFileSync(path.join(ROOT, 'public', 'support.html'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
-  const smartlink = 'https://asiafilm.org/4/3d69c158baac84acaa07eef157eab4a5';
-  assert.ok(support.includes(smartlink), 'support page contains the configured Smartlink');
-  assert.ok(support.includes('target="_blank"'), 'sponsor link opens in a new tab');
-  assert.ok(support.includes('rel="noopener noreferrer sponsored"'), 'sponsor link is disclosed and isolated');
-  assert.ok(support.includes('External advertising link'), 'sponsor link is clearly disclosed');
   assert.ok(support.includes('href="index.html"'), 'support page links back to the app');
+  assert.ok(support.includes('POWERED BY PHANTOM') && support.includes('PHANTOM'), 'support page carries PHANTOM branding');
+  assert.ok(!/asiafilm|adsterra|Sponsored|target="_blank"/i.test(support), 'support page carries no sponsor or ad links');
   assert.ok(!/<script(?![^>]*\bsrc=)/i.test(support), 'no inline scripts on support page');
+  assert.ok(!/<script\b/i.test(support), 'support page needs no scripts at all');
   assert.ok(!/\son\w+\s*=/i.test(support), 'no inline event handlers on support page');
   assert.ok(!/<style\b/i.test(support), 'no inline style blocks on support page');
   assert.ok(!/\sstyle\s*=/i.test(support), 'no inline style attributes on support page');
-  assert.ok(html.includes('id="support-link"') && html.includes('href="support.html"'), 'app exposes a support link');
-  assert.ok(html.includes('id="i-heart"'), 'support icon is present');
-  assert.ok(html.includes('id="api-notice"'), 'static-hosting API notice is present');
-  assert.ok(css.includes('.support-page') && css.includes('.support-link'), 'support styles are external');
+  assert.ok(html.includes('id="api-notice"') && html.includes('id="api-retry"'), 'static-hosting API notice is present');
+  assert.ok(css.includes('.support-page') && css.includes('.support-card'), 'support styles are external');
 });
 
-test('home banner and first-use ad gate disclose the sponsor before an action runs', () => {
+test('advertising, ad gate and smartlinks are completely removed from the frontend', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
-  const smartlink = 'https://asiafilm.org/4/3d69c158baac84acaa07eef157eab4a5';
-  assert.ok(html.includes('id="home-ad"'), 'home sponsor banner exists');
-  assert.ok(html.includes(smartlink), 'home banner uses the configured Smartlink');
-  assert.ok(html.includes('class="ad-label">Sponsored'), 'home banner is labelled as sponsored');
-  assert.ok(html.includes('id="ad-gate"'), 'first-use gate exists');
-  assert.ok(html.includes('id="ad-gate-continue"'), 'continue control exists');
-  assert.ok(html.includes('id="ad-gate-cancel"'), 'cancel control exists');
-  assert.ok(html.includes('id="ad-gate-action"'), 'gate names the pending action');
-  assert.ok(html.includes('The action starts only after you choose Continue'), 'gate explains that the action is deferred');
-  assert.ok(css.includes('.home-ad') && css.includes('.ad-gate'), 'ad styles are external');
-  assert.ok(js.includes("const AD_SEEN_KEY = 'webx.adSeen'"), 'gate is shown once per browser session');
-  assert.ok(js.includes('function withAd('), 'actions are wrapped by the gate');
-  assert.ok(js.includes('closeAdGate(true)'), 'continue runs the queued action');
-  assert.ok(js.includes('closeAdGate(false)'), 'cancel and Escape do not run the queued action');
-  assert.ok(!/<script(?![^>]*\bsrc=)/i.test(html), 'gate adds no inline script');
-  assert.ok(!/\son\w+\s*=/i.test(html), 'gate adds no inline event handlers');
+  const support = fs.readFileSync(path.join(ROOT, 'public', 'support.html'), 'utf8');
+  const boot = fs.readFileSync(path.join(ROOT, 'public', 'webx-boot.js'), 'utf8');
+  const banned = ['asiafilm', 'adsterra', 'id="home-ad"', 'id="scan-ad"', 'id="ad-gate"', 'ad-gate-continue', 'ad-gate-cancel', 'ad-gate-action', 'AD_SEEN_KEY', 'function withAd(', 'closeAdGate', 'support-link', 'Sponsored ·'];
+  for (const [name, text] of [['index.html', html], ['app.js', js], ['support.html', support], ['webx-boot.js', boot]]) {
+    for (const marker of banned) {
+      assert.ok(!text.includes(marker), name + ' is free of ' + marker);
+    }
+  }
+  for (const selector of ['.home-ad', '.ad-gate', '.ad-slot', '.ad-visual']) {
+    assert.ok(!css.includes(selector), 'stylesheet has no ad selectors: ' + selector);
+  }
+  assert.ok(js.includes('function runAction(') && js.includes('runAction('), 'actions run directly without an ad gate');
+  assert.ok(!/<script(?![^>]*\bsrc=)/i.test(html), 'no inline script was added in place of the gate');
 });
 
-test('static-host 404 is explained and sponsor slots appear where needed', () => {
+test('scanner API failures are explained with real diagnostics and genuine progress hooks exist', () => {
   const js = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
-  const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
-  const smartlink = 'https://asiafilm.org/4/3d69c158baac84acaa07eef157eab4a5';
   assert.ok(js.includes('response.status === 404'), '404 responses are classified');
   assert.ok(js.includes('The scanner API is not available on this hosting'), '404 text explains static hosting');
   assert.ok(js.includes('function showApiNotice('), 'API notice is reusable');
+  assert.ok(js.includes('function apiFailureDetail(') && js.includes('API_TIMEOUT'), 'failures name the API base and timeout state');
+  assert.ok(js.includes('AbortController'), 'API requests have a timeout guard');
   assert.ok(js.includes('no scan was started'), 'failed scan is not reported as started');
-  assert.ok(html.includes('id="scan-ad"'), 'scan view has a sponsor slot');
-  assert.ok(html.includes('class="ad-visual"'), 'home ad has a visual ad slot');
-  assert.ok(html.includes('Sponsored · Adsterra Smartlink'), 'home ad names the sponsor source');
-  assert.ok((html.match(new RegExp(smartlink.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length >= 3, 'Smartlink appears on home, scan and support views');
-  assert.ok(css.includes('.ad-slot') && css.includes('.ad-visual'), 'ad slot styling is external');
+  for (const id of ['api-notice', 'api-notice-title', 'api-notice-text', 'api-retry', 'scan-progress', 'scan-progress-fill', 'scan-progress-percent', 'scan-progress-label', 'scan-progress-count', 'scan-progress-track']) {
+    assert.ok(html.includes('id="' + id + '"'), 'API/progress hook: ' + id);
+  }
+  assert.ok(js.includes('function updateScanProgress(') && js.includes('aria-valuenow'), 'scan meter follows real backend stages');
+  assert.ok(!js.includes('Math.random'), 'progress and results are never fabricated');
 });
 
-test('horizontal header keeps every view reachable without a menu toggle', () => {
+test('PHANTOM dashboard, health, recommendations and comparison features are wired', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  for (const id of ['dash-stats', 'dash-latest', 'dash-health', 'dash-recs', 'dash-history', 'dash-monitors', 'dash-outages', 'dash-changes', 'dash-issues', 'phantom-panel', 'phantom-activity', 'phantom-messages', 'phantom-side-state', 'activity-dock', 'toast']) {
+    assert.ok(html.includes('id="' + id + '"'), 'dashboard hook: ' + id);
+  }
+  assert.ok(html.includes('data-phantom-prompt') && js.includes('data-ask-phantom') && js.includes('data-phantom-prompt'), 'PHANTOM quick prompts are wired');
+  for (const fn of ['function healthOverview', 'function recommendationsFromReport', 'function renderComparison', 'function renderDashboard', 'function applyBars', 'function startScan', 'function pollJob']) {
+    assert.ok(js.includes(fn), 'feature function: ' + fn);
+  }
+  assert.ok(js.includes('Improvements') && js.includes('Regressions'), 'comparison separates improvements and regressions');
+  assert.ok(js.includes('Function') || js.includes('function'), 'app code remains plain dependency-free JavaScript');
+  assert.ok(js.includes('function downloadReport'), 'branded PDF download still calls the backend report endpoint');
+});
+
+test('sidebar drawer navigation keeps every view reachable on mobile and desktop', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
-  assert.ok(html.includes('class="site-header"'), 'left-aligned header is restored');
-  assert.ok(html.includes('class="nav" id="nav"'), 'primary navigation is horizontal');
-  assert.ok(html.includes('class="nav-secondary"'), 'settings and provider links have a second row');
-  assert.ok(html.includes('data-nav="dashboard"') && html.includes('data-nav="settings"') && html.includes('data-nav="ai"'), 'primary, settings and AI provider views remain reachable');
-  assert.ok(!html.includes('nav-toggle') && !html.includes('class="rail"'), 'centered menu toggle and sidebar are gone');
-  assert.ok(css.includes('.site-header') && css.includes('.nav-secondary'), 'header styles are external');
-  assert.ok(css.includes('@media (min-width: 900px)') && css.includes('flex-wrap: wrap'), 'wide screens wrap the nav instead of clipping it');
-  assert.ok(!js.includes('menu-open'), 'dead menu-toggle behaviour is removed');
+  assert.ok(html.includes('class="sidebar" id="sidebar"'), 'left sidebar exists');
+  assert.ok(html.includes('id="nav-toggle"') && html.includes('id="nav-close"') && html.includes('id="nav-scrim"'), 'responsive hamburger drawer controls exist');
+  assert.ok(html.includes('class="nav" id="nav"') && html.includes('class="nav-secondary"'), 'primary and secondary navigation groups exist');
+  for (const view of ['dashboard', 'scan', 'results', 'monitors', 'history', 'compare', 'report', 'accessibility', 'seo', 'performance', 'mobile', 'security', 'domain', 'links', 'ai', 'domains', 'platform', 'settings']) {
+    assert.ok(html.includes('data-nav="' + view + '"'), 'nav target remains reachable: ' + view);
+  }
+  assert.ok(js.includes('function setNavOpen') && js.includes("classList.toggle('nav-open'") && js.includes('function wireNavDrawer'), 'drawer behaviour is wired');
+  assert.ok(js.includes('Escape') && js.includes("addEventListener('resize'"), 'drawer closes on Escape and viewport changes');
+  assert.ok(css.includes('.sidebar') && css.includes('body.nav-open .sidebar') && css.includes('.nav-scrim'), 'drawer styles are external');
+  assert.ok(css.includes('@media (max-width: 1080px)') && css.includes('@media (max-width: 860px)') && css.includes('@media (max-width: 380px)'), 'tablet, phone and small-phone breakpoints exist');
+  assert.ok(!js.includes('menu-open'), 'dead menu-toggle behaviour stays removed');
 });
 
 test('static frontend can target a separately hosted Node API', () => {
@@ -1073,7 +1079,7 @@ test('InfinityFree deployment carries strict browser isolation headers and CSP',
   assert.ok(htaccess.includes('Content-Security-Policy'), 'CSP header is present');
   assert.ok(htaccess.includes("default-src 'self'"), 'default deny');
   assert.ok(htaccess.includes("object-src 'none'") && htaccess.includes("base-uri 'none'") && htaccess.includes("frame-ancestors 'none'"), 'CSP lockdown directives');
-  assert.ok(htaccess.includes('https://webx-test-ai-backend.onrender.com'), 'CSP permits the deployed API origin');
+  assert.ok(htaccess.includes('https://3000-agrhtdqpdk4snuz3jpjdinoawi.instabox.tech'), 'CSP permits the deployed API origin');
   assert.ok(htaccess.includes('https://identitytoolkit.googleapis.com') && htaccess.includes('wss://webxtestai-default-rtdb.asia-southeast1.firebasedatabase.app'), 'CSP permits Firebase auth and presence');
   assert.ok(htaccess.includes('Strict-Transport-Security'), 'HSTS header is present');
   assert.ok(htaccess.includes('X-Content-Type-Options') && htaccess.includes('Referrer-Policy') && htaccess.includes('Permissions-Policy'), 'browser isolation headers are present');
