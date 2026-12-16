@@ -3,6 +3,7 @@
 // contacted and no real DNS or HTTPS request leaves this process.
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 process.env.WEBX_DATA_DIR = path.join(__dirname, '..', 'data-test-domains');
 process.env.WEBX_DATA_KEY = 'b'.repeat(64);
@@ -102,6 +103,39 @@ test('HTML proof is bound to one host and checks the published token', async () 
     fetchText: async () => ({ status: 200, text: 'not-the-token', truncated: false })
   });
   assert.equal(bad.ok, false);
+  assert.match(bad.reason, /does not match/i);
+});
+
+test('a hosting JavaScript challenge is solved for the HTML proof file', () => {
+  const cookieValue = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const key = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
+  const iv = Buffer.from('ffeeddccbbaa99887766554433221100', 'hex');
+  const cipher = crypto.createCipheriv('aes-128-cbc', key, iv);
+  cipher.setAutoPadding(false);
+  const ciphertext = Buffer.concat([
+    cipher.update(Buffer.from(cookieValue, 'hex')),
+    cipher.final()
+  ]).toString('hex');
+  const page = `<html><body><script type="text/javascript" src="/aes.js" ></script><script>var a=toNumbers("${key.toString('hex')}"),b=toNumbers("${iv.toString('hex')}"),c=toNumbers("${ciphertext}");document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b))+"; max-age=21600; path=/"; location.href="https://html-domain.com/.well-known/webx-verify.txt?i=1";</script></body></html>`;
+  assert.equal(domains.looksLikeHostChallenge(page), true);
+  assert.equal(domains.challengeCookieName(page), '__test');
+  assert.equal(domains.solveHostChallenge(page), cookieValue);
+  assert.equal(domains.looksLikeHostChallenge('<html>not a challenge</html>'), false);
+  assert.equal(domains.solveHostChallenge('<html>not a challenge</html>'), null);
+});
+
+test('HTML proof reports a blocked hosting challenge clearly', async () => {
+  const record = domains.list('owner-a').find(item => item.host === 'html-domain.com');
+  const blocked = await domains.checkProof(record, {
+    fetchText: async () => ({
+      status: 200,
+      text: '<html>slowAES.decrypt document.cookie="__test="</html>',
+      truncated: false,
+      challengeBlocked: true
+    })
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /JavaScript challenge/i);
 });
 
 test('verification unlocks the host and DNS scope covers subdomains', async () => {
